@@ -90,11 +90,12 @@ the newest line is the whole count and earlier lines are never summed with it:
 - **Corrections** are never classified twice, since step 2 is paid. The first line from a start
   day counts this run's step 2 lines of that kind dated from that day. A later line takes the
   newest line's count and adds this run's step 2 lines dated after its through date.
-- **Messages not classified** might be corrections. When this run's Scanned line records any, or
-  the newest Re-count line does, the line carries them after the sessions as
-  `, <n> not classified`, cumulative the same way: the newest line's number plus this run's
-  (step 2 does not date them, so all of this run's count). `worked` and `on track` hold only with
-  them counted as corrections; `did not work` is judged without them.
+- **Messages not classified** might be corrections, so a corrections measure carries them; a
+  hook measure does not. Step 2's report gives them by day, and they are counted the way
+  corrections are: the first line from a start day takes this run's dated from that day, a later
+  line adds this run's dated after the newest line's through date to that line's number. A line
+  with any carries them after the sessions as `, <n> not classified`. `worked` and `on track` hold
+  only with them counted as corrections; `did not work` is judged without them.
 - **A hook measure** comes from the scan, which is free to re-run: run `scripts/scan.py` from the
   start day through yesterday on the baseline's folders and read the hook block by
   its name, or that value's count in the scan's `--json` when the measure names a quoted value.
