@@ -21,10 +21,11 @@ script does not know (schemaVersion other than 1, or a partial run), a case name
 
 How the counts are made: a version's total is the runs it passed out of the runs it had, over the
 cases that have both a `-current` and that version. A run the eval did not grade (an error, or a
-grader that did not score) is not sent to the second model and counts as the eval counted it. The
-verdict under each grader compares the edited pass rate with the current one: higher, lower, or
-equal ("cannot separate"), so an attempt run more times does not score higher for that. Each case
-also gets a win, tie or loss from the eval grader's per-case pass rates.
+grader that did not score) is not sent to the second model and counts as the eval counted it, and
+so does a run the second model declines to grade (stop_reason "refusal"); the summary counts
+those. The verdict under each grader compares the edited pass rate with the current one: higher,
+lower, or equal ("cannot separate"), so an attempt run more times does not score higher for that.
+Each case also gets a win, tie or loss from the eval grader's per-case pass rates.
 """
 
 import argparse
@@ -81,6 +82,7 @@ class Run:
     first: bool  # the eval grader's verdict
     second: bool | None = None
     reason: str = ""
+    declined: bool = False  # the second model declined to grade it (stop_reason "refusal")
 
 
 def newest_results(suite: Path) -> Path:
@@ -146,16 +148,23 @@ def has_verdict(output: dict[str, Any]) -> bool:
 
 
 def regrade(run: Run) -> float:
-    """Fill in the second grader's verdict on one run; return the cost its reply reported."""
+    """Fill in the second grader's verdict on one run; return the cost its reply reported.
+
+    A run the model declines keeps no second verdict, so it counts as the eval counted it.
+    """
     assert run.reply is not None
-    output, reply = corrections.call_claude(
-        fenced(run.criteria, run.reply),
-        prompt=PROMPT,
-        schema=SCHEMA,
-        model=MODEL,
-        effort=EFFORT,
-        valid=has_verdict,
-    )
+    try:
+        output, reply = corrections.call_claude(
+            fenced(run.criteria, run.reply),
+            prompt=PROMPT,
+            schema=SCHEMA,
+            model=MODEL,
+            effort=EFFORT,
+            valid=has_verdict,
+        )
+    except corrections.Declined as declined:
+        run.declined = True
+        return declined.reported_usd or 0.0
     run.second = output["verdict"] == "PASS"
     run.reason = " ".join(str(output.get("reason", "")).split())[:REASON_CHARS]
     return float(reply.get("total_cost_usd") or 0)
@@ -225,14 +234,20 @@ def compare(runs: list[Run]) -> list[dict[str, Any]]:
 def render(runs: list[Run], comparisons: list[dict[str, Any]], cost: float) -> str:
     regraded = [r for r in runs if r.second is not None]
     disagree = [r for r in regraded if r.second != r.first]
+    declined = sum(1 for r in runs if r.declined)
+    ungraded = sum(1 for r in runs if r.reply is None)
     lines = [
         f"# Grader check: {len(regraded)} runs re-graded by {MODEL}",
         "",
         f"- {len(disagree)} of {len(regraded)} runs graded differently from the eval's grader",
-        f"- {len(runs) - len(regraded)} runs the eval did not grade, counted as it counted them",
-        f"- Cost: ${cost:.4f} reported by claude",
-        "",
+        f"- {ungraded} runs the eval did not grade, counted as it counted them",
     ]
+    if declined:
+        lines.append(
+            f"- {declined} {'run' if declined == 1 else 'runs'} the second grader declined, "
+            "counted as the eval counted it"
+        )
+    lines += [f"- Cost: ${cost:.4f} reported by claude", ""]
     for comp in comparisons:
         version = comp["version"]
         totals = comp["totals"]

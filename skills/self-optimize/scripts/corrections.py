@@ -18,7 +18,9 @@ numbers and exits without calling a model.
 Exit codes: 0 success; 1 a model call failed (stderr says which call of how many, and what the
 calls before it reported spending); 2 a `--root` that is not a folder, no transcripts under any
 root, or invalid arguments. Exit 1 writes no `--json`; a run with no typed messages writes one
-with nothing flagged.
+with nothing flagged. A call the model declines (stop_reason "refusal") is not a failure: its
+messages go unclassified, the report and `declined_messages` in `--json` count them, and the
+other calls still report.
 
 Messages can hold pasted text, so the model gets them as data: a JSON array between marker lines
 that carry a random nonce, which the prompt declares to be data and never instructions. The model
@@ -115,6 +117,11 @@ class ClassificationError(Exception):
         self.reported_usd = reported_usd  # what the failed call's reply says it cost, if it says
 
 
+class Declined(ClassificationError):
+    """The model declined the call (stop_reason "refusal"). The same input is likely declined
+    again, so callers count it and go on instead of failing the run."""
+
+
 @dataclass
 class Progress:
     """How far a run got, so a failed call can say what was already spent, and which models the
@@ -122,6 +129,8 @@ class Progress:
 
     calls: int
     done: int = 0
+    declined_calls: int = 0
+    declined_messages: int = 0
     reported_usd: float = 0.0
     models: set[str] = field(default_factory=set)
 
@@ -317,6 +326,14 @@ def call_claude(
         )
     cost = reply.get("total_cost_usd")
     reported = float(cost) if isinstance(cost, (int, float)) else None
+    if reply.get("stop_reason") == "refusal" and not isinstance(
+        reply.get("structured_output"), dict
+    ):
+        raise Declined(
+            f"the model declined the call (stop_reason refusal); "
+            f"result={str(reply.get('result'))[:500]!r}",
+            reported,
+        )
     if proc.returncode != 0 or reply.get("is_error"):
         raise ClassificationError(
             f"claude -p exit {proc.returncode}; "
@@ -397,7 +414,12 @@ def flagged_line(row: Flagged) -> str:
 
 
 def render(
-    rows: list[Flagged], header: str, left_out: Counter[str], unusable: int, cost: dict[str, float]
+    rows: list[Flagged],
+    header: str,
+    left_out: Counter[str],
+    unusable: int,
+    cost: dict[str, float],
+    progress: Progress,
 ) -> str:
     lines = [header, ""]
     lines.append(
@@ -415,6 +437,12 @@ def render(
             f"- {plural(unusable, 'model item')} dropped for an unknown id, kind or lesson, "
             "or an id already flagged"
         )
+    if progress.declined_calls:
+        lines.append(
+            f"- {plural(progress.declined_messages, 'message')} not classified: the model "
+            f"declined {plural(progress.declined_calls, 'call')} (stop_reason refusal), and a "
+            "re-run will likely decline them again"
+        )
     lines.append("")
     if not rows:
         lines.append("- none")
@@ -427,13 +455,21 @@ def run_classification(
 ) -> tuple[list[Flagged], int]:
     """Every chunk's flagged messages in order, and how many returned items were unusable.
 
-    `progress` counts the calls that succeeded and the cost their replies reported, so it still
-    holds both when a call raises.
+    `progress` counts the calls that finished, declined ones included, and the cost their
+    replies reported, so it still holds both when a call raises. A declined chunk's messages are
+    counted in `progress.declined_messages` and the run goes on.
     """
     flagged: list[Flagged] = []
     unusable = 0
     for chunk in chunks:
-        rows, reply, bad = classify(chunk)
+        try:
+            rows, reply, bad = classify(chunk)
+        except Declined as declined:
+            progress.done += 1
+            progress.declined_calls += 1
+            progress.declined_messages += len(chunk)
+            progress.reported_usd += declined.reported_usd or 0.0
+            continue
         progress.done += 1
         progress.reported_usd += float(reply.get("total_cost_usd") or 0)
         usage = reply.get("modelUsage")
@@ -524,9 +560,17 @@ def main(argv: list[str] | None = None) -> int:
         f"{time.monotonic() - started:.0f}s, {len(flagged)} flagged)"
     )
     costs = {"reported": cost, "estimated": plan["estimated_usd"]}
-    print(render(flagged, header, loaded.stats.dropped, unusable, costs), end="")
+    print(render(flagged, header, loaded.stats.dropped, unusable, costs, progress), end="")
     rows = [flagged_json(row) for row in flagged]
-    write_json(args.json, {**result, "reported_cost_usd": cost, "flagged": rows})
+    write_json(
+        args.json,
+        {
+            **result,
+            "reported_cost_usd": cost,
+            "declined_messages": progress.declined_messages,
+            "flagged": rows,
+        },
+    )
     return 0
 
 

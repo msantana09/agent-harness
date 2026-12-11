@@ -390,6 +390,31 @@ def test_a_run_on_the_priced_model_has_no_model_warning(
     assert "priced" not in err
 
 
+def test_a_call_the_model_declines_is_counted_and_the_other_calls_still_report(
+    corrections: ModuleType,
+    place: Place,
+    fake_claude: InstallClaude,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(corrections, "CHUNK_BYTES", 1)  # one message per call
+    root = place({SESSION: "basic.jsonl"})
+    declined = {"is_error": False, "total_cost_usd": 0.04, "stop_reason": "refusal"}
+    fake_claude(
+        Reply(items=[{"id": 0, "kind": "preference", "remember": "Retry three times."}], cost=0.02),
+        Reply(stdout=json.dumps(declined)),
+    )
+    report = tmp_path / "found.json"
+    code, out, _ = run(corrections, capsys, "--root", str(root), "--json", str(report))
+    assert code == 0
+    assert [m.group(1) for m in FLAGGED_LINE.finditer(out)] == ["preference"]
+    assert "1 message not classified: the model declined 1 call" in out
+    written = json.loads(report.read_text())
+    assert written["declined_messages"] == 1
+    assert written["reported_cost_usd"] == pytest.approx(0.06)
+
+
 @pytest.mark.parametrize(
     "reply",
     [
