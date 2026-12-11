@@ -25,7 +25,9 @@ grader that did not score) is not sent to the second model and counts as the eva
 so does a run the second model declines to grade (stop_reason "refusal"); the summary counts
 those. The verdict under each grader compares the edited pass rate with the current one: higher,
 lower, or equal ("cannot separate"), so an attempt run more times does not score higher for that.
-Each case also gets a win, tie or loss from the eval grader's per-case pass rates.
+The second grader's verdict is "undecided" when its declined runs, counted as passes on one side
+and fails on the other, could change it; the overall verdict is then undecided too. Each case also
+gets a win, tie or loss from the eval grader's per-case pass rates.
 """
 
 import argparse
@@ -47,6 +49,7 @@ EFFORT = "medium"
 WORKERS = 4
 RESULTS_SCHEMA_VERSION = 1
 REASON_CHARS = 200
+UNDECIDED = "undecided"
 CASE_NAME = re.compile(r"^(?P<case>.+)-(?P<version>current|edited\d*)$")
 
 SCHEMA = {
@@ -187,14 +190,35 @@ def verdict(current: dict[str, int], edited: dict[str, int], grader: str) -> str
     return "cannot separate"
 
 
+def second_verdict(current: dict[str, int], edited: dict[str, int]) -> str:
+    """The second grader's verdict, or UNDECIDED when its declined runs could change it.
+
+    Each declined run is counted once as a pass and once as a fail, against the edited text and
+    then for it; the verdict holds only when both ends agree.
+    """
+
+    def pinned(score: dict[str, int], declined_pass: bool) -> dict[str, int]:
+        graded = score["second"] - score["declined_passed"]
+        return {"second": graded + score["declined"] * declined_pass, "runs": score["runs"]}
+
+    against = verdict(pinned(current, True), pinned(edited, False), "second")
+    for_it = verdict(pinned(current, False), pinned(edited, True), "second")
+    return against if against == for_it else UNDECIDED
+
+
 def compare(runs: list[Run]) -> list[dict[str, Any]]:
     """One comparison per edited version against current, under both graders."""
     scores: dict[tuple[str, str], dict[str, int]] = {}
     for run in runs:
-        score = scores.setdefault((run.case, run.version), {"first": 0, "second": 0, "runs": 0})
+        score = scores.setdefault(
+            (run.case, run.version),
+            {"first": 0, "second": 0, "runs": 0, "declined": 0, "declined_passed": 0},
+        )
         score["first"] += passed(run, "first")
         score["second"] += passed(run, "second")
         score["runs"] += 1
+        score["declined"] += run.declined
+        score["declined_passed"] += run.declined and run.first
     versions = sorted({v for _, v in scores if v != "current"}, key=lambda v: (len(v), v))
     comparisons: list[dict[str, Any]] = []
     for version in versions:
@@ -208,7 +232,7 @@ def compare(runs: list[Run]) -> list[dict[str, Any]]:
             for side in ("current", version)
         }
         first = verdict(totals["current"], totals[version], "first")
-        second = verdict(totals["current"], totals[version], "second")
+        second = second_verdict(totals["current"], totals[version])
         per_case = {
             c: verdict(scores[(c, "current")], scores[(c, version)], "first") for c in cases
         }
@@ -220,7 +244,13 @@ def compare(runs: list[Run]) -> list[dict[str, Any]]:
                 "totals": totals,
                 "first_verdict": first,
                 "second_verdict": second,
-                "verdict": first if first == second else "too close to call",
+                "verdict": (
+                    first
+                    if first == second
+                    else "undecided, the second grader declined runs that decide it"
+                    if second == UNDECIDED
+                    else "too close to call"
+                ),
                 "wins": sum(v == "edited higher" for v in per_case.values()),
                 "ties": sum(v == "cannot separate" for v in per_case.values()),
                 "losses": sum(v == "edited lower" for v in per_case.values()),
@@ -252,13 +282,19 @@ def render(runs: list[Run], comparisons: list[dict[str, Any]], cost: float) -> s
         version = comp["version"]
         totals = comp["totals"]
         cur_total, new_total = totals["current"], totals[version]
+        declined_note = (
+            f" ({cur_total['declined']} vs {new_total['declined']} declined)"
+            if cur_total["declined"] or new_total["declined"]
+            else ""
+        )
         lines += [
             f"## {version} vs current: {comp['verdict']}",
             "",
             f"- Eval grader: {cur_total['first']} of {cur_total['runs']} vs "
             f"{new_total['first']} of {new_total['runs']}, {comp['first_verdict']}",
             f"- {MODEL}: {cur_total['second']} of {cur_total['runs']} vs "
-            f"{new_total['second']} of {new_total['runs']}, {comp['second_verdict']}",
+            f"{new_total['second']} of {new_total['runs']}{declined_note}, "
+            f"{comp['second_verdict']}",
             f"- Cases, eval grader: {comp['wins']} won, {comp['ties']} tied, {comp['losses']} lost",
             "",
             f"| Case | current (eval / {MODEL}) | {version} (eval / {MODEL}) |",

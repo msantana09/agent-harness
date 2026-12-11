@@ -13,7 +13,9 @@ Scanned <run date>: <machine>; <each transcript folder>; through <yesterday>
 ```
 
 A folder whose scan or correction pass failed is left off the line, so its days are scanned next
-time. A run that stops before step 2 finishes writes no line.
+time. A run that stops before step 2 finishes writes no line. When step 2 reports messages the
+model declined to classify, the line ends `; <count> messages not classified`; a re-run would
+likely decline them again, so their days are not scanned again.
 
 ## Entries
 
@@ -59,6 +61,7 @@ Set `reverted` when the user says they undid the changes.
 | `worked` | The rate is at most half the baseline even with one more correction counted, over at least as many sessions, and the previous Re-count line reads `on track`. Final until its files change |
 | `on track` | The rate is at most half the baseline, over at least as many sessions, but `worked` does not hold yet |
 | `did not work` | The rate is above half the baseline, over at least as many sessions |
+| `undecided` | Over at least as many sessions, the rate is at most half the baseline only when the messages step 2 did not classify are left out |
 | `too early` | Fewer sessions than the baseline window |
 | `no baseline` | No baseline was recorded, or it was under 5, too few to show a drop. Final |
 | `not countable` | The measure cannot be counted from transcripts. Final |
@@ -87,6 +90,11 @@ the newest line is the whole count and earlier lines are never summed with it:
 - **Corrections** are never classified twice, since step 2 is paid. The first line from a start
   day counts this run's step 2 lines of that kind dated from that day. A later line takes the
   newest line's count and adds this run's step 2 lines dated after its through date.
+- **Messages not classified** might be corrections. When this run's Scanned line records any, or
+  the newest Re-count line does, the line carries them after the sessions as
+  `, <n> not classified`, cumulative the same way: the newest line's number plus this run's
+  (step 2 does not date them, so all of this run's count). `worked` and `on track` hold only with
+  them counted as corrections; `did not work` is judged without them.
 - **A hook measure** comes from the scan, which is free to re-run: run `scripts/scan.py` from the
   start day through yesterday on the baseline's folders and read the hook block by
   its name, or that value's count in the scan's `--json` when the measure names a quoted value.

@@ -163,6 +163,8 @@ loss against `-current`, and the runs the graders disagree on.
   came from. Show each case's win, tie or loss beside the totals.
 - Too close to call: the graders disagree on the outcome. Do not recommend it; show both totals
   and the runs they disagree on, and let the user decide.
+- Undecided: the second grader declined to grade runs that could change its verdict. Do not
+  recommend it; show both totals and the declined counts, and let the user decide.
 - Both versions at or near full marks: the suite cannot separate them, usually because the real
   failure appears late in a long session, which a short case does not reproduce. Rewrite those
   cases as replays and run them again; if they still tie, say so and let the user decide on the
