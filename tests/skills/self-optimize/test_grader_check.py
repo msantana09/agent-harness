@@ -14,8 +14,9 @@ from types import ModuleType
 import pytest
 
 RESULTS = Path(__file__).resolve().parent / "fixtures" / "eval_results"
-# Fails a reply that holds any word listed in fail.json, passes the rest, and keeps what it was
-# given. The calls run in parallel, so each one writes its own stdin file.
+# Declines a reply that holds any word listed in decline.json, fails one that holds a word listed
+# in fail.json, passes the rest, and keeps what it was given. The calls run in parallel, so each
+# one writes its own stdin file.
 FAKE_CLAUDE = """#!{python}
 import json, os, pathlib, re, sys
 state = pathlib.Path({state!r})
@@ -24,6 +25,11 @@ text = sys.stdin.read()
 if (state / "broken").exists():
     sys.exit(1)
 data = json.loads(re.search(r"=== BEGIN DATA \\w+ ===\\n(.*)\\n=== END DATA", text, re.S)[1])
+decline = json.loads((state / "decline.json").read_text())
+if any(word in data["reply"] for word in decline):
+    sys.stdout.write(json.dumps({{"is_error": False, "total_cost_usd": 0.001,
+                                  "stop_reason": "refusal"}}))
+    sys.exit(0)
 fail = json.loads((state / "fail.json").read_text())
 verdict = "FAIL" if any(word in data["reply"] for word in fail) else "PASS"
 reply = {{"is_error": False, "total_cost_usd": 0.001,
@@ -33,11 +39,16 @@ sys.stdout.write(json.dumps(reply))
 
 
 def install_claude(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: list[str], broken: bool = False
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fail: list[str],
+    broken: bool = False,
+    decline: tuple[str, ...] = (),
 ) -> Path:
     state = tmp_path / "fake-claude"
     state.mkdir()
     (state / "fail.json").write_text(json.dumps(fail))
+    (state / "decline.json").write_text(json.dumps(list(decline)))
     if broken:
         (state / "broken").touch()
     script = state / "claude"
@@ -154,6 +165,20 @@ def test_a_run_the_eval_did_not_grade_is_not_sent_to_the_second_grader(
     assert code == 0
     assert len(list(state.glob("stdin-*.txt"))) == 11
     assert "1 runs the eval did not grade" in out
+
+
+def test_a_run_the_second_grader_declines_counts_as_the_eval_counted_it(
+    grader_check: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    install_claude(tmp_path, monkeypatch, fail=["bad"], decline=("a.md",))
+    code, out, _ = run(grader_check, capsys, str(suite(tmp_path, "evals", "round.json")))
+    assert code == 0
+    assert "# Grader check: 10 runs re-graded by sonnet" in out
+    assert "1 run the second grader declined, counted as the eval counted it" in out
+    assert "## edited vs current: edited higher" in out
 
 
 def test_a_results_file_of_another_schema_version_exits_2(
