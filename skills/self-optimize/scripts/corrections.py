@@ -526,7 +526,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not messages:
         print(f"No typed messages in the window ({window.label}); nothing to classify.")
-        write_json(args.json, {**result, "reported_cost_usd": 0.0, "flagged": []})
+        write_json(
+            args.json,
+            {**result, "reported_cost_usd": 0.0, "declined_messages": 0, "flagged": []},
+        )
         return 0
     print(
         f"corrections.py: classifying {typed} in {plural(len(chunks), 'call')}, about "

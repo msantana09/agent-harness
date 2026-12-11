@@ -276,12 +276,15 @@ def test_no_typed_messages_means_no_call(
     place: Place,
     fake_claude: InstallClaude,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     root = place({SESSION: "no_typed.jsonl"})
     claude = fake_claude()
-    code, out, _ = run(corrections, capsys, "--root", str(root))
+    report = tmp_path / "report.json"
+    code, out, _ = run(corrections, capsys, "--root", str(root), "--json", str(report))
     assert code == 0 and claude.calls == 0
     assert "No typed messages" in out
+    assert json.loads(report.read_text())["declined_messages"] == 0
 
 
 def test_no_transcripts_exits_2(

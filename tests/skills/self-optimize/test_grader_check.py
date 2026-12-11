@@ -181,6 +181,19 @@ def test_a_run_the_second_grader_declines_counts_as_the_eval_counted_it(
     assert "## edited vs current: edited higher" in out
 
 
+def test_declined_runs_that_could_change_the_second_verdict_leave_it_undecided(
+    grader_check: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    install_claude(tmp_path, monkeypatch, fail=["bad"], decline=("notes.md",))
+    code, out, _ = run(grader_check, capsys, str(suite(tmp_path, "evals", "round.json")))
+    assert code == 0
+    assert "sonnet: 3 of 6 vs 5 of 6 (1 vs 2 declined), undecided" in out
+    assert "## edited vs current: undecided, the second grader declined runs that decide it" in out
+
+
 def test_a_results_file_of_another_schema_version_exits_2(
     grader_check: ModuleType,
     tmp_path: Path,

@@ -75,7 +75,8 @@ copied from the transcript, so they are exact; a long or multi-line message show
 
 If the script exits non-zero, report the error and stop. Do not fall back to guessing. When it
 finishes, append this run's Scanned line to the ledger, so the next run starts where this one
-ended.
+ended. When the report says the model declined messages, tell the user how many and record the
+count on that line (`references/ledger.md`): a re-count counts them as possible corrections.
 
 ## 3. Read the saved lessons and the work
 
@@ -136,9 +137,10 @@ How to write the cases and run them, including replaying a changed script or hoo
   produced them: a fresh subagent that never sees the changes writes them from other sessions
   (`references/evals.md`, Writing held-out cases).
 - **Recommend applying only when the edited text scores higher in total** on those cases, under
-  the eval's grader and under a second grader (`references/evals.md`, Checking the grader). A tie
-  or "too close to call" (the two graders disagree on the outcome) is not a recommendation; what
-  to report instead: `references/evals.md`, Reading the result.
+  the eval's grader and under a second grader (`references/evals.md`, Checking the grader). A tie,
+  "too close to call" (the two graders disagree on the outcome) or "undecided" (the second grader
+  declined runs that decide it) is not a recommendation; what to report instead:
+  `references/evals.md`, Reading the result.
 - A behavior that only appears late in a long session is tested by replaying the real session up
   to the user's message. When no case can set it up, not even a replay (it appears only after a
   tool call, say), say so in the report and name what to watch for on the next run instead.
