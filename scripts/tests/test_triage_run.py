@@ -167,6 +167,42 @@ def test_the_digest_call_drops_the_plugin_dirs_variable(tmp_path: Path) -> None:
     assert seen.read_text() == "unset"
 
 
+def test_the_digest_call_sets_its_effort(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    seen = bin_dir / "args.txt"
+    fake = bin_dir / "claude"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        "cat > /dev/null\n"
+        f"printf '%s\\n' \"$@\" > '{seen}'\n"
+        f"printf '%s' {json.dumps(_ok_json())}\n"
+    )
+    fake.chmod(0o755)
+    _run(tmp_path, "FAILED t.py::test_mid - boom\n", bin_dir)
+    args = seen.read_text().splitlines()
+    assert args[args.index("--effort") + 1] in {"low", "medium", "high"}
+
+
+def test_the_digest_prints_the_cost_claude_reported(tmp_path: Path) -> None:
+    reply = {**json.loads(_ok_json()), "total_cost_usd": 0.0123}
+    _fake_claude(tmp_path / "bin", json.dumps(reply))
+    res = _run(tmp_path, "FAILED t.py::test_mid - boom\n", tmp_path / "bin")
+    assert "Digest cost: $0.0123 reported by claude" in res.stdout
+
+
+def test_a_failed_digest_still_prints_the_cost_claude_reported(tmp_path: Path) -> None:
+    error = {
+        "is_error": True,
+        "api_error_status": 529,
+        "result": "Overloaded",
+        "total_cost_usd": 0.004,
+    }
+    _fake_claude(tmp_path / "bin", json.dumps(error), exit_code=1)
+    res = _run(tmp_path, "FAILED t.py::test_mid - boom\n", tmp_path / "bin")
+    assert "digest unavailable: 529: Overloaded; cost $0.0040 reported by claude" in res.stdout
+
+
 def test_claude_error_is_reported_with_a_sidecar(tmp_path: Path) -> None:
     error = {
         "type": "result",

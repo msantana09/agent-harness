@@ -7,7 +7,9 @@
 #   triage_run.sh <out-file> -- <command...>
 #
 # Exit code is the wrapped command's exit code. On success prints one line;
-# on failure prints the digest (failing item, location, first message).
+# on failure prints the digest (failing item, location, first message) and
+# the cost claude reported for it. The digest call runs with
+# --no-session-persistence, so that line is the only record of its cost.
 #
 # TRIAGE_RUN_RECORDER, when set, names an executable that keeps a record of
 # the run: `<recorder> start <out-file> -- <command...>`, with TRIAGE_RUN_PID
@@ -79,26 +81,33 @@ try:
     d = json.load(sys.stdin)
 except ValueError:
     sys.exit(1)
+cost = d.get("total_cost_usd")
+cost = f"${cost:.4f} reported by claude" if isinstance(cost, (int, float)) else ""
 if d.get("is_error"):
-    print(str(d.get("api_error_status") or d.get("subtype")) + ": " + str(d.get("result"))[:200])
+    reason = str(d.get("api_error_status") or d.get("subtype")) + ": " + str(d.get("result"))[:200]
+    print(reason + ("; cost " + cost if cost else ""))
     sys.exit(1)
 r = d.get("structured_output")
 if not isinstance(r, dict) or "summary" not in r:
-    print("no digest in the reply (stop_reason " + str(d.get("stop_reason")) + ")")
+    reason = "no digest in the reply (stop_reason " + str(d.get("stop_reason")) + ")"
+    print(reason + ("; cost " + cost if cost else ""))
     sys.exit(1)
 print(r["summary"])
 for it in r.get("items", []):
     print("- " + it["name"] + "  " + it["location"])
     print("    " + it["message"])
+if cost:
+    print("Digest cost: " + cost)
 '
 # Run from the output dir so no project CLAUDE.md loads; empty setting sources skip settings
 # hooks and plugins, and unsetting CLAUDE_CODE_PLUGIN_DIRS skips the plugins it lists, which
 # load even with empty setting sources (not --bare: it skips the keychain, so auth fails). A
 # digest is 18-77K prompt tokens on Haiku 5.5. When the digest fails, claude's stderr and JSON
-# reply stay in <out-file>.digest-err.
+# reply stay in <out-file>.digest-err. Effort is low: the digest copies names, locations and
+# messages out of the output rather than reasoning about them.
 err="$out.digest-err"
 raw=$(digest_input "$out" | (cd "$(dirname "$out")" && env -u CLAUDE_CODE_PLUGIN_DIRS claude -p --setting-sources "" --disable-slash-commands \
-  --model haiku --tools "" --no-session-persistence \
+  --model haiku --effort low --tools "" --no-session-persistence \
   --output-format json --json-schema "$schema" "$prompt" 2>"$err"))
 crc=$?
 if digest=$(printf '%s' "$raw" | python3 -P -c "$parse"); then
