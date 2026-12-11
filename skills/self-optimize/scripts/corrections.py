@@ -297,8 +297,10 @@ def call_claude(
         prompt,
     ]
     # An empty scratch directory keeps any project CLAUDE.md out of the call, and dropping the
-    # plugin variable keeps plugins from adding context to it.
-    env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CODE_PLUGIN_DIRS"}
+    # plugin variable keeps plugins from adding context to it. CLAUDE_CODE_EFFORT_LEVEL outranks
+    # --effort, so it is dropped too.
+    dropped = {"CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_EFFORT_LEVEL"}
+    env = {key: value for key, value in os.environ.items() if key not in dropped}
     with tempfile.TemporaryDirectory() as cwd:
         try:
             proc = subprocess.run(

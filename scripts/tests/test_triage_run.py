@@ -167,7 +167,10 @@ def test_the_digest_call_drops_the_plugin_dirs_variable(tmp_path: Path) -> None:
     assert seen.read_text() == "unset"
 
 
-def test_the_digest_call_sets_its_effort(tmp_path: Path) -> None:
+def test_the_digest_runs_at_low_effort_whatever_the_callers_effort_variable(
+    tmp_path: Path,
+) -> None:
+    """CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so a caller's value would override it."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     seen = bin_dir / "args.txt"
@@ -175,13 +178,30 @@ def test_the_digest_call_sets_its_effort(tmp_path: Path) -> None:
     fake.write_text(
         "#!/usr/bin/env bash\n"
         "cat > /dev/null\n"
-        f"printf '%s\\n' \"$@\" > '{seen}'\n"
+        f"printf '%s\\n' \"${{CLAUDE_CODE_EFFORT_LEVEL-unset}}\" \"$@\" > '{seen}'\n"
         f"printf '%s' {json.dumps(_ok_json())}\n"
     )
     fake.chmod(0o755)
-    _run(tmp_path, "FAILED t.py::test_mid - boom\n", bin_dir)
-    args = seen.read_text().splitlines()
-    assert args[args.index("--effort") + 1] in {"low", "medium", "high"}
+    src = tmp_path / "src.txt"
+    src.write_text("FAILED t.py::test_mid - boom\n")
+    subprocess.run(
+        [
+            "bash",
+            str(SCRIPT),
+            str(tmp_path / "out" / "run.txt"),
+            "--",
+            "bash",
+            "-c",
+            f"cat '{src}'; exit 1",
+        ],
+        capture_output=True,
+        text=True,
+        env=_env(bin_dir, CLAUDE_CODE_EFFORT_LEVEL="high"),
+        timeout=60,
+    )
+    variable, *args = seen.read_text().splitlines()
+    assert variable == "unset"
+    assert args[args.index("--effort") + 1] == "low"
 
 
 def test_the_digest_prints_the_cost_claude_reported(tmp_path: Path) -> None:
