@@ -104,9 +104,10 @@ if cost:
 # load even with empty setting sources (not --bare: it skips the keychain, so auth fails). A
 # digest is 18-77K prompt tokens on Haiku 5.5. When the digest fails, claude's stderr and JSON
 # reply stay in <out-file>.digest-err. Effort is low: the digest copies names, locations and
-# messages out of the output rather than reasoning about them.
+# messages out of the output rather than reasoning about them. CLAUDE_CODE_EFFORT_LEVEL outranks
+# --effort, so it is unset too.
 err="$out.digest-err"
-raw=$(digest_input "$out" | (cd "$(dirname "$out")" && env -u CLAUDE_CODE_PLUGIN_DIRS claude -p --setting-sources "" --disable-slash-commands \
+raw=$(digest_input "$out" | (cd "$(dirname "$out")" && env -u CLAUDE_CODE_PLUGIN_DIRS -u CLAUDE_CODE_EFFORT_LEVEL claude -p --setting-sources "" --disable-slash-commands \
   --model haiku --effort low --tools "" --no-session-persistence \
   --output-format json --json-schema "$schema" "$prompt" 2>"$err"))
 crc=$?

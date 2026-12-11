@@ -17,13 +17,14 @@ SESSION = "aaaa1111-0000-0000-0000-000000000000"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # Answers call n with replies[n] (the last reply once they run out) and logs what it was given.
 FAKE_CLAUDE = """#!{python}
-import json, pathlib, sys
+import json, os, pathlib, sys
 state = pathlib.Path({state!r})
 replies = json.loads((state / "replies.json").read_text())
 log = state / "calls.log"
 n = len(log.read_text().splitlines()) if log.exists() else 0
 (state / f"stdin-{{n}}.txt").write_text(sys.stdin.read())
 (state / "args.json").write_text(json.dumps(sys.argv[1:]))
+(state / "effort-env.txt").write_text(os.environ.get("CLAUDE_CODE_EFFORT_LEVEL", "unset"))
 with log.open("a") as calls:
     calls.write("call\\n")
 reply = replies[min(n, len(replies) - 1)]
@@ -269,6 +270,22 @@ def test_the_call_gets_no_tools_settings_or_saved_session(
     assert args[args.index("--tools") + 1] == ""
     assert args[args.index("--setting-sources") + 1] == ""
     assert "--no-session-persistence" in args
+
+
+def test_the_call_runs_at_its_own_effort_whatever_the_callers_effort_variable(
+    corrections: ModuleType,
+    place: Place,
+    fake_claude: InstallClaude,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so a caller's value would override it."""
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
+    root = place({SESSION: "basic.jsonl"})
+    claude = fake_claude()
+    run(corrections, capsys, "--root", str(root))
+    assert (claude.directory / "effort-env.txt").read_text() == "unset"
+    assert claude.args[claude.args.index("--effort") + 1] == corrections.EFFORT
 
 
 def test_no_typed_messages_means_no_call(
