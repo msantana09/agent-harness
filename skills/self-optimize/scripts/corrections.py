@@ -19,8 +19,8 @@ Exit codes: 0 success; 1 a model call failed (stderr says which call of how many
 calls before it reported spending); 2 a `--root` that is not a folder, no transcripts under any
 root, or invalid arguments. Exit 1 writes no `--json`; a run with no typed messages writes one
 with nothing flagged. A call the model declines (stop_reason "refusal") is not a failure: its
-messages go unclassified, the report and `declined_messages` in `--json` count them, and the
-other calls still report.
+messages go unclassified, the report counts them in total and by day, `declined_messages` in
+`--json` counts them, and the other calls still report.
 
 Messages can hold pasted text, so the model gets them as data: a JSON array between marker lines
 that carry a random nonce, which the prompt declares to be data and never instructions. The model
@@ -121,6 +121,10 @@ class Declined(ClassificationError):
     """The model declined the call (stop_reason "refusal"). The same input is likely declined
     again, so callers count it and go on instead of failing the run."""
 
+    def __init__(self, message: str, reported_usd: float | None, models: set[str]) -> None:
+        super().__init__(message, reported_usd)
+        self.models = models  # the models the declining reply says ran
+
 
 @dataclass
 class Progress:
@@ -131,6 +135,7 @@ class Progress:
     done: int = 0
     declined_calls: int = 0
     declined_messages: int = 0
+    declined_days: Counter[str] = field(default_factory=Counter)  # declined messages per day
     reported_usd: float = 0.0
     models: set[str] = field(default_factory=set)
 
@@ -329,10 +334,12 @@ def call_claude(
     if reply.get("stop_reason") == "refusal" and not isinstance(
         reply.get("structured_output"), dict
     ):
+        usage = reply.get("modelUsage")
         raise Declined(
             f"the model declined the call (stop_reason refusal); "
             f"result={str(reply.get('result'))[:500]!r}",
             reported,
+            set(usage) if isinstance(usage, dict) else set(),
         )
     if proc.returncode != 0 or reply.get("is_error"):
         raise ClassificationError(
@@ -438,10 +445,11 @@ def render(
             "or an id already flagged"
         )
     if progress.declined_calls:
+        by_day = ", ".join(f"{day} {n}" for day, n in sorted(progress.declined_days.items()))
         lines.append(
             f"- {plural(progress.declined_messages, 'message')} not classified: the model "
             f"declined {plural(progress.declined_calls, 'call')} (stop_reason refusal), and a "
-            "re-run will likely decline them again"
+            f"re-run will likely decline them again; by day: {by_day}"
         )
     lines.append("")
     if not rows:
@@ -468,7 +476,9 @@ def run_classification(
             progress.done += 1
             progress.declined_calls += 1
             progress.declined_messages += len(chunk)
+            progress.declined_days.update(m.day for m in chunk)
             progress.reported_usd += declined.reported_usd or 0.0
+            progress.models.update(declined.models)
             continue
         progress.done += 1
         progress.reported_usd += float(reply.get("total_cost_usd") or 0)

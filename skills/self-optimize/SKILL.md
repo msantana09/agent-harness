@@ -93,10 +93,10 @@ count on that line (`references/ledger.md`): a re-count counts them as possible 
 ## 4. Check the last changes first
 
 Read `~/.claude/self-optimize/ledger.md`. Re-count every entry marked `applied` whose newest
-Re-count line is missing, `on track`, `did not work` or `too early`, and every `worked` entry
-whose files changed after its newest Re-count line, since a later edit can undo a fix. How to
-count each one and the Re-count line it gets: `references/ledger.md`, Re-counting; the verdicts
-and statuses are under States in the same file.
+Re-count line is missing, `on track`, `did not work`, `undecided` or `too early`, and every
+`worked` entry whose files changed after its newest Re-count line, since a later edit can undo a
+fix. How to count each one and the Re-count line it gets: `references/ledger.md`, Re-counting;
+the verdicts and statuses are under States in the same file.
 
 A `did not work` entry is a candidate for this run: the first fix missed, so start from why.
 Reverting is the user's call, and a `reverted` entry is not re-counted.
