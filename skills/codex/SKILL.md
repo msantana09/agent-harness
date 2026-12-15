@@ -31,19 +31,22 @@ approval request, and writes nothing to the repository.
 
 | Kind of work | Tier | Effort |
 |--------------|------|--------|
-| Reviews: PR or branch diff, plan gap-analysis, security audit, critical feature or bug | Sol | `high` |
+| Review of a PR or branch diff | Astra | `medium` |
+| Other reviews: plan gap-analysis, security audit, critical feature or bug | Sol | `high` |
 | Complex debugging | Sol | `high` |
 | Ideation and open-ended questions: breadth from a second model family | Astra | `low` / `medium` |
 | Blocker: a Sol `high` run left no root cause and no lead | Astra | `low` / `medium` |
 | Cheap sanity check, scratch task | Luna | `low` / `medium` |
 | Middle tier | Terra | unmeasured until a real Terra run is logged |
 
-- **Sol** (default) handles every review kind at `high`. `xhigh` is the escalation for plan
+- **Sol** (default) handles every other review kind at `high`. `xhigh` is the escalation for plan
   gap-analysis when a `high` round missed gaps a later round caught, and the regression-bisect
   step.
 - **Astra** costs $8/$40 per 1M tokens in/out, 4x Sol's $2/$10 (a request over 272K input tokens
-  reprices at 2x input, 1.5x output). Run it at `low` or `medium` only. Subject matter (security,
-  migrations, billing) never routes to Astra by itself.
+  reprices at 2x input, 1.5x output). Run it at `low` or `medium` only. `codex-jobs review`
+  defaults to Sol at `high`, so a PR or branch review passes `--model astra --effort medium`.
+  Outside those reviews, subject matter (security, migrations, billing) never routes to Astra by
+  itself.
 - **`max` is not used.** A blocker that survives Sol at `high` goes to Astra at `low`/`medium`.
 - **`ultra`** lets Codex split a turn across its own subagents (Sol, Terra, Astra; Luna has no
   `ultra`). They inherit the job's sandbox and run inside its app-server, so this Mac's cap counts

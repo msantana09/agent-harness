@@ -146,7 +146,7 @@ blocking form is the default, so the Bash exit is the completion notice and its 
 
 ```bash
 ~/.claude/scripts/codex/codex-jobs review <scratchpad>/wrapup-review-round<N>.txt \
-  --project-dir <worktree> --effort high
+  --project-dir <worktree> --model astra --effort medium
 ```
 
 Prompt, anchors and detector ask: [references/review-prompt.md](references/review-prompt.md).
@@ -154,7 +154,7 @@ Prompt, anchors and detector ask: [references/review-prompt.md](references/revie
 A diff of 300 or more files takes `--timeout 3600`. While the round runs and when it returns:
 [references/during-the-round.md](references/during-the-round.md).
 
-**Effort**, the **Opus reviewer** (`--reviewer opus`) and **Codex out of credits**
+**Model and effort**, the **Opus reviewer** (`--reviewer opus`) and **Codex out of credits**
 (`FAILURE: usage limit`): [references/reviewers.md](references/reviewers.md).
 
 ## Step 3 - triage, fix, re-push
