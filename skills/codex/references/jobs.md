@@ -50,8 +50,8 @@ in one with no commit yet, or in one without `origin/HEAD`, runs and is never at
 (`git remote set-head origin --auto` sets the base). Read `review.md` for the full review and
 `findings.md` for the list.
 
-`review --native --target uncommitted|base:<branch>|commit:<sha>` runs Codex's built-in reviewer
-instead (no prompt file, no `--image`): `review.md` is its prose message, `findings.json` and
+`review --native --target uncommitted|base:<branch>|commit:<sha> --model astra --effort medium`
+runs Codex's built-in reviewer instead (no prompt file, no `--image`): `review.md` is its prose message, `findings.json` and
 `findings.md` are absent, `review_approved` is null, and `attestation.json` is written as above.
 Only a `base:<branch>` review whose merge base with HEAD is the repo's default-branch merge base
 (`base:origin/main` in a repo whose `origin/HEAD` is main) is attested `ok`; `uncommitted`,
