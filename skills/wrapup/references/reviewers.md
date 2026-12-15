@@ -1,8 +1,8 @@
-# Step 2 - effort, and reviewers other than Codex
+# Step 2 - model and effort, and reviewers other than Codex
 
-**Effort**: every round runs on the `review` default, Sol, at `--effort high`. Never
-`xhigh` or Astra here - Astra is reserved for blockers and open-ended consultations
-(`Skill("codex")` § Routing), not PR review. `codex-jobs review` writes an `attestation.json`
+**Model and effort**: every round passes `--model astra --effort medium` (`Skill("codex")`
+§ Routing); without them `codex-jobs review` runs Sol at `high`. Never raise Astra above
+`medium`. `codex-jobs review` writes an `attestation.json`
 bound to the exact head and diff; a repo whose notes gate the hand-off on it says how in its
 Step 5 notes.
 

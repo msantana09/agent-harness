@@ -23,7 +23,8 @@ read-only. A fork of a `run` job that gets its own worktree (`--branch` or `--wo
 ## Review Jobs
 
 ```bash
-~/.claude/scripts/codex/codex-jobs review "$PROMPT_FILE" --project-dir <repo> --effort high
+~/.claude/scripts/codex/codex-jobs review "$PROMPT_FILE" --project-dir <repo> \
+  --model astra --effort medium   # a PR or branch diff; other reviews: ../SKILL.md § Routing
 ```
 
 `review` takes the flags of `consult` (`../SKILL.md` § 3. Submit), runs read-only, and is what
