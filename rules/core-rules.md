@@ -213,6 +213,9 @@ must be followed in all contexts.
        date; the answer rests on those quotes, since a reader's summary is one more lead.
      - A question on any of these recall topics goes to the user or a third party only on what
        the record leaves open.
+     - Your own sentence saying you do not know something about the user's past, or asking them
+       to tell or retell it, is a recall question too: read the record before writing it, then
+       say what the record holds and ask only for the part that is missing.
    - **Advisory / feasibility verdicts rest on a checkable premise**: "this is sound", "that
      fails safe", "this is redundant", "that prevents X", "this is impossible / lossy / too
      hard", "adopting X adds a new language or toolchain". Name the premise and grep/read for it
