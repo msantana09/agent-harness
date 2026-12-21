@@ -89,9 +89,11 @@ comment is the earliest; the loser deletes its own comment. Only the winner adds
 `issue_claim.py release <n> <id> "<reason>"`: it posts a release comment and removes the label.
 Exit 2 there means your claim no longer stands: leave the issue alone.
 
-**Check the claim after every wait for the user**, before acting on the answer:
-`issue_claim.py holder <n>` prints the standing claim's id first. When it is not yours, another
-session may have the issue: write nothing to it, and say so.
+**Check the claim** once `$B`'s worktree exists, after every wait for the user, and before the
+push: `issue_claim.py holder <n>` prints the standing claim's id first. Another session's sweep can
+release a claim that is two hours old with no branch; from this machine, an existing branch keeps
+it. When the id is not yours, another session may have the issue: write nothing to it, push
+nothing, and say so.
 
 The script does not assign. After a win, run `gh issue edit <n> --add-assignee @me`, plus
 `--remove-label needs-decision` when a decision already resolved it. An issue folded into other
@@ -199,7 +201,7 @@ decision-free workaround it could ship instead is a shim.
 
 1. Feature branch `$B` (the claim's branch, never a new name) in a worktree cut from the
    integration branch, through the repo's worktree script where it has one, unless step 1c or
-   step 2 already created it.
+   step 2 already created it. Then check the claim (The Claim Rule).
 2. Test-first: the reproducing test lands before the fix.
 3. Quality gates for the touched domain, as the repo's `CLAUDE.md`/`AGENTS.md` names them.
 4. `Skill("commit")`.
@@ -216,7 +218,8 @@ findings not fixed) go in the PR body below the divider.
 1. Push, then `gh pr create --draft --base <integration branch>` with the PR-body shape of
    `rules/core-rules.md` § Pull Request Bodies, `Closes #<n>` above the divider. When the repo's
    `/wrapup` notes name checks that come before a push, run them first, from the worktree of the
-   branch being pushed (`$B`'s, or the linked fix branch's); a red one stops the push.
+   branch being pushed (`$B`'s, or the linked fix branch's); a red one stops the push, and so does
+   a claim that is no longer yours (The Claim Rule).
 2. `gh issue comment <n> --body "PR: <url>"`.
 3. Run `Skill("wrapup")` with the PR number: the session's working directory is the main tree,
    and the number is how `/wrapup` finds `$B`'s worktree. It takes the PR through the Codex
