@@ -306,8 +306,8 @@ file is a finding. Findings must land somewhere actionable:
 - **Not landing in this PR** (a reachable failure that can wait): open a GitHub issue in the repo
   at discovery — `gh issue create --label finding,priority:<level>` (add `security` etc. as fits),
   claim + location + why it matters — and link it from the PR body. The label is the only triage
-  an issue gets (the backlog drains by label, then age). Pick the level by checkable questions,
-  not feel:
+  an issue gets (`/fix-next` drains the backlog by label, then age). Pick the level by checkable
+  questions, not feel:
   - `priority:high` — data integrity, silently wrong output, a security delta, or a named person
     loses something under today's usage (delta test: trigger frequency times cost).
   - `priority:medium` — operator/dev pain, or a latent hazard with a plausible trigger.
