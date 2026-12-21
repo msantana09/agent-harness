@@ -58,9 +58,11 @@ for reviews.
 
 With the rules installed, the agent files a GitHub issue in the repo it is working in for each
 defect it finds and does not fix, and creates the `finding` and `priority` labels there if they
-are missing. The rules also opt you in to the agent launching Workflows without asking first;
-delete the "Standing authorization" paragraph under Orchestrator Mode in `rules/automation.md` to
-be asked before each run.
+are missing. `/fix-next` works through them, one at a time; in a public repo it takes an outsider's
+issue only once someone with access gives it a priority or `needs-decision` label. The rules also
+opt you in to the agent launching Workflows without asking first; delete the "Standing
+authorization" paragraph under Orchestrator Mode in `rules/automation.md` to be asked before each
+run.
 
 **Skills only**
 
@@ -72,8 +74,8 @@ Install the Claude Code plugin to try skills such as self-optimize without the f
 ```
 
 Plugin commands use a prefix, such as `/agent-harness:self-optimize`. The plugin includes no
-rules, hooks or shared scripts; codex, wrapup, command-output-patterns and agent-patterns need
-the full setup above.
+rules, hooks or shared scripts; codex, wrapup, fix-next, command-output-patterns and
+agent-patterns need the full setup above.
 
 **Updating**
 
