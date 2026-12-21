@@ -85,7 +85,10 @@ ISSUE_FIELDS = (
     ".[] | select(.pull_request | not) | {number, title, body, url: .html_url,"
     " createdAt: .created_at, author: .user.login, labels: [.labels[].name]}"
 )
-ONE_ISSUE_FIELDS = "{number, author: .user.login, labels: [.labels[].name]}"
+ONE_ISSUE_FIELDS = (
+    "{number, author: .user.login, labels: [.labels[].name],"
+    " isPullRequest: (.pull_request != null)}"
+)
 LABEL_EVENT_FIELDS = '.[] | select(.event == "labeled") | {label: .label.name, actor: .actor.login}'
 COMMENT_FIELDS = ".[] | {id, body, created_at, author: .user.login}"
 READBACK_DELAY_S = 3
@@ -370,13 +373,14 @@ def _claim(
     now: datetime | None = None,
 ) -> tuple[bool, str]:
     _check_branch(branch)
-    if is_public(runner):
-        path = f"repos/{{owner}}/{{repo}}/issues/{n}"
-        opened = json.loads(runner(["gh", "api", path, "--jq", ONE_ISSUE_FIELDS]))
-        if outsiders_among([opened], runner):
-            raise GhError(
-                f"nobody who can write to this repo opened or labelled #{n}; label it to let it in"
-            )
+    path = f"repos/{{owner}}/{{repo}}/issues/{n}"
+    opened = json.loads(runner(["gh", "api", path, "--jq", ONE_ISSUE_FIELDS]))
+    if opened["isPullRequest"]:  # GitHub numbers both alike, and `gh issue` takes either
+        raise GhError(f"#{n} is a pull request, not an issue")
+    if is_public(runner) and outsiders_among([opened], runner):
+        raise GhError(
+            f"nobody who can write to this repo opened or labelled #{n}; label it to let it in"
+        )
     # The label goes on after its claim comment, so it is read after it too: read first, it would
     # miss a claim finished between the two reads.
     current = active_claim(fetch_comments(n, runner))

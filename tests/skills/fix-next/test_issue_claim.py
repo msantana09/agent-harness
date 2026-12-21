@@ -57,6 +57,7 @@ class FakeGitHub:
         visibility: str = "private",
         opened_by: str = OWNER,
         labelled_by: dict[str, str] | None = None,
+        is_pull_request: bool = False,
     ) -> None:
         self.labels = set(labels)
         self.comments = [dict(c) for c in comments]
@@ -67,6 +68,7 @@ class FakeGitHub:
         self.visibility = visibility
         self.opened_by = opened_by
         self.labelled_by = labelled_by or {}
+        self.is_pull_request = is_pull_request
         self.branches = set(branches)
         self.remote_branches = set(remote_branches)
         # Another repo's branches and PRs, by owner/name; a repo missing here answers 404.
@@ -89,9 +91,9 @@ class FakeGitHub:
                 return label_events(self.labelled_by)
             case ["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"]:
                 return f"{self.visibility}\n"
-            case ["gh", "api", "repos/{owner}/{repo}/issues/7", "--jq", _]:
-                labels = sorted(self.labels)
-                return json.dumps({"number": 7, "author": self.opened_by, "labels": labels})
+            case ["gh", "api", path, "--jq", issue_claim.ONE_ISSUE_FIELDS]:
+                found = {"number": 7, "author": self.opened_by, "labels": sorted(self.labels)}
+                return json.dumps({**found, "isPullRequest": self.is_pull_request})
             case ["gh", "api", path, "--jq", ".permission"]:
                 return permission(path)
             case ["gh", "api", "-X", "POST", _, "-f", body, "--jq", _]:
@@ -179,7 +181,7 @@ def route(issues: dict[int, FakeGitHub]) -> Callable[[list[str]], str]:
             return permission(args[2])
         if args[-1] == ".visibility":
             return "private\n"
-        found = re.search(r"/issues/(\d+)/", " ".join(args))
+        found = re.search(r"/issues/(\d+)", " ".join(args))
         return issues[int(found[1] if found else args[3])](args)
 
     return runner
@@ -444,6 +446,15 @@ def test_one_session_wins_wherever_another_ones_whole_claim_lands_in_its_own(
             return
         (won, rival_won, rival_holds), command = outcome
         assert won != rival_won and rival_holds == rival_won, f"rival before: {command}"
+
+
+@pytest.mark.parametrize("visibility", ["private", "public"])
+def test_a_pull_requests_number_is_refused_before_anything_is_written(visibility: str) -> None:
+    # An outsider's, so the public repo has a second reason to refuse, which asks for a label.
+    gh = FakeGitHub(visibility=visibility, opened_by=OUTSIDER, is_pull_request=True)
+    with pytest.raises(issue_claim.GhError, match="#7 is a pull request"):
+        issue_claim.claim(7, "fix-it", gh, no_sleep)
+    assert (gh.comments, gh.labels) == ([], set())
 
 
 @pytest.mark.parametrize("label", ["parked", "trigger-gated"])
