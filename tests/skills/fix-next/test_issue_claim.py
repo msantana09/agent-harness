@@ -200,6 +200,10 @@ def claimed(branch: str, host: str = "here", **kept: Any) -> FakeGitHub:
     return gh
 
 
+def claim_id(gh: FakeGitHub) -> int:
+    return issue_claim.holder(7, gh).comment_id
+
+
 def linked_claim(**other_repo: Any) -> FakeGitHub:
     """Issue 7 claimed on a branch that never existed here, linked to fix/journal elsewhere."""
     other = {"prs": set(), "branches": set(), **other_repo}
@@ -418,6 +422,34 @@ def test_a_claim_won_between_a_rivals_two_reads_keeps_the_issue() -> None:
     assert issue_claim.holder(7, gh).branch == "fix/issue-7-first"
 
 
+def test_a_session_that_stalls_before_labelling_loses_to_the_claim_that_replaced_it() -> None:
+    gh = FakeGitHub()
+    replacement: list[tuple[bool, str]] = []
+
+    def stalled(args: list[str]) -> str:
+        if "--add-label" in args and not replacement:
+            later = NOW + timedelta(minutes=3)
+            replacement.append(issue_claim.claim(7, "second", gh, no_sleep, now=later))
+        return gh(args)
+
+    first = issue_claim.claim(7, "first", stalled, no_sleep)
+    assert replacement == [(True, "fix/issue-7-second")]
+    assert first == (False, "fix/issue-7-second")
+    assert issue_claim.holder(7, gh).branch == "fix/issue-7-second"
+
+
+@pytest.mark.parametrize("label", ["parked", "trigger-gated"])
+def test_an_issue_set_aside_after_it_was_listed_is_skipped_not_claimed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], label: str
+) -> None:
+    gh = FakeGitHub([label])
+    original = issue_claim.claim
+    monkeypatch.setattr(issue_claim, "claim", lambda n, slug: original(n, slug, gh, no_sleep))
+    assert issue_claim.main(["claim", "7", "fix-it"]) == 2
+    assert label in capsys.readouterr().err
+    assert gh.comments == []
+
+
 def test_a_claim_whose_session_died_before_labelling_it_is_replaced_later() -> None:
     gh = FakeGitHub()
     gh.comment(claim_body("fix/issue-7-died"))
@@ -442,16 +474,28 @@ def test_join_needs_a_live_seed_claim() -> None:
 
 def test_release_frees_the_issue_for_the_next_claim() -> None:
     gh = claimed("fix/issue-7-first")
-    issue_claim.release(7, "fix/issue-7-first", "verdict: needs-decision", gh)
+    issue_claim.release(7, claim_id(gh), "verdict: needs-decision", gh)
     assert issue_claim.holder(7, gh) is None
     assert issue_claim.claim(7, "second", gh, no_sleep) == (True, "fix/issue-7-second")
 
 
-def test_releasing_a_claim_that_was_replaced_leaves_the_new_one_alone() -> None:
-    gh = claimed("fix/issue-7-new")
-    released = issue_claim.release(7, "fix/issue-7-old", "giving up", gh)
-    assert released == (False, "fix/issue-7-new")
-    assert issue_claim.holder(7, gh).branch == "fix/issue-7-new"
+def test_a_session_whose_claim_was_replaced_cannot_release_or_link_the_new_one() -> None:
+    # The new session shortened the title the same way, so only the claim ids differ.
+    other = {"prs": set(), "branches": {"fix/journal"}}
+    gh = claimed(JOURNAL, other_repos={OTHER_REPO: other})
+    stale = claim_id(gh)
+    issue_claim.sweep(gh, NOW, host="here")
+    assert issue_claim.claim(7, "journal", gh, no_sleep) == (True, JOURNAL)
+    current = claim_id(gh)
+    assert issue_claim.release(7, stale, "giving up", gh) == (False, JOURNAL)
+    assert issue_claim.link(7, stale, OTHER_REPO, "fix/journal", gh) == (False, JOURNAL)
+    assert claim_id(gh) == current != stale
+
+
+def test_a_won_claim_prints_its_id_beside_the_branch(capsys: pytest.CaptureFixture[str]) -> None:
+    gh = FakeGitHub()
+    issue_claim.claim(7, "fix-it", gh, no_sleep)
+    assert capsys.readouterr().err == f"claim id: {claim_id(gh)}\n"
 
 
 def test_a_slow_sweep_does_not_free_the_claim_that_replaced_the_dead_one() -> None:
@@ -635,14 +679,14 @@ def test_a_link_written_for_a_claim_replaced_before_it_posted_keeps_nothing() ->
         ]
 
     gh.on_post = replace_claim
-    issue_claim.link(7, JOURNAL, OTHER_REPO, "fix/journal", gh)
+    issue_claim.link(7, 1, OTHER_REPO, "fix/journal", gh)
     assert issue_claim.holder(7, gh).branch == "fix/issue-7-other"
     assert issue_claim.sweep(gh, NOW, host="here") == ["#7: fix/issue-7-other"]
 
 
 def test_a_link_posted_before_a_release_does_not_keep_the_next_claim() -> None:
     gh = linked_claim(branches={"fix/journal"})
-    issue_claim.release(7, JOURNAL, "handed back", gh)
+    issue_claim.release(7, claim_id(gh), "handed back", gh)
     gh.comment(claim_body("fix/issue-7-next"))
     gh.labels.add(issue_claim.LABEL)
     assert issue_claim.sweep(gh, NOW, host="here") == ["#7: fix/issue-7-next"]
@@ -667,7 +711,7 @@ def test_a_link_leaves_the_claim_as_it_was() -> None:
     other = {"prs": set(), "branches": {"fix/journal"}}
     gh = claimed(JOURNAL, other_repos={OTHER_REPO: other})
     before = issue_claim.holder(7, gh)
-    linked = issue_claim.link(7, JOURNAL, OTHER_REPO, "fix/journal", gh)
+    linked = issue_claim.link(7, before.comment_id, OTHER_REPO, "fix/journal", gh)
     assert linked == (True, "fix/journal")
     assert issue_claim.holder(7, gh) == before
     # Another session still loses to the claim.
@@ -679,9 +723,9 @@ def test_link_needs_the_claim_and_the_pushed_branch() -> None:
     other = {"prs": set(), "branches": {"fix/journal-2"}}
     gh = claimed(theirs, other_repos={OTHER_REPO: other})
     with pytest.raises(issue_claim.GhError, match=f"not on {OTHER_REPO}"):
-        issue_claim.link(7, theirs, OTHER_REPO, "fix/journal", gh)
+        issue_claim.link(7, claim_id(gh), OTHER_REPO, "fix/journal", gh)
     other["branches"].add("fix/journal")
-    refused = issue_claim.link(7, "fix/issue-7-mine", OTHER_REPO, "fix/journal", gh)
+    refused = issue_claim.link(7, 1, OTHER_REPO, "fix/journal", gh)
     assert refused == (False, theirs)
     assert len(gh.comments) == 1
 
@@ -703,5 +747,5 @@ def test_link_refuses_a_malformed_repo_or_branch_before_running_gh(repo: str, br
         return "x"
 
     with pytest.raises(ValueError):
-        issue_claim.link(7, JOURNAL, repo, branch, runner)
+        issue_claim.link(7, 1, repo, branch, runner)
     assert calls == []

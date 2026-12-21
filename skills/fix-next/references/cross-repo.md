@@ -12,7 +12,7 @@ there, and again after a compaction.
 2. **Link the claim to it, from this repo**, once per issue (a cluster links every member):
 
    ```bash
-   issue_claim.py link <n> $B <owner/name> <branch>
+   issue_claim.py link <n> <id> <owner/name> <branch>
    ```
 
    The claim stays on `$B`, which is never created here. If step 3 item 1 already made it, remove

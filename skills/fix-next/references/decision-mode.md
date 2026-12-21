@@ -15,19 +15,19 @@ The claim holds through the ask.
    it as fixed, unverifiable or unreachable rather than asking about it, then take the next one
    from the file. Step 2's "needs a decision" verdict never releases it here: that decision is what
    this mode is for.
-2. **Research the decision at the binding surface.** Read the producer, the callers, the schema,
-   the migration, the route: whatever the decision actually binds on. Main loop, or one agent if
-   the surface is wide. Budget this like the fix itself: it is what makes the options real. For
-   each option you must be able to state what changes in the code, what it costs, and what it
-   breaks. For customer-visible copy, list every site that produces the state and what each means
-   to the reader before drafting the sentence: one message often covers causes it misdescribes.
-   The issue body is a claim: re-measure each magnitude, count or UI state an option rests on
-   first, with a command or query at the claim's scope, or the rendered page for a chart or
-   screen. A claim that stored data is wrong has no options until its affected-row count is taken
-   read-only (`rules/core-rules.md` § Discovery Protocol). With no environment reachable, record
-   the unblock condition on the issue,
-   `issue_claim.py release <n> $B "unsized: <unblock condition>"`, and take the next one instead of
-   asking. In a cluster that member drops out the same way; the others keep their claims.
+2. **Research the decision at the binding surface.** Read the producer, the callers, the schema, the
+   migration, the route: whatever the decision actually binds on. Main loop, or one agent if the
+   surface is wide. Budget this like the fix itself: it is what makes the options real. For each
+   option you must be able to state what changes in the code, what it costs, and what it breaks. For
+   customer-visible copy, list every site that produces the state and what each means to the reader
+   before drafting the sentence: one message often covers causes it misdescribes. The issue body is
+   a claim: re-measure each magnitude, count or UI state an option rests on first, with a command or
+   query at the claim's scope, or the rendered page for a chart or screen. A claim that stored data
+   is wrong has no options until its affected-row count is taken read-only
+   (`rules/core-rules.md` § Discovery Protocol). With no environment reachable, record the unblock
+   condition on the issue,
+   `issue_claim.py release <n> <id> "unsized: <unblock condition>"`, and take the next one instead
+   of asking. In a cluster that member drops out the same way; the others keep their claims.
 3. **Ask.** First create `$B`'s worktree (step 3 item 1): the sweep keeps the claim only while the
    branch exists, and the answer can take longer than its two hours. Write the background in two or
    three lines (what the issue is, what the research found, which figures were re-measured and
@@ -35,9 +35,8 @@ The claim holds through the ask.
    turn, loading it with `ToolSearch` when it is deferred. Options name what they do in plain
    speech, never artifact identifiers. Include a "leave it as is / close it" option whenever that
    is a real answer. Up to 4 questions per call when one issue genuinely needs several; a second
-   round is allowed if the first answer opens a new fork. Before acting on the answer,
-   `issue_claim.py holder <n>` must still name `$B`; if it does not, another session has the issue:
-   stop and say so.
+   round is allowed if the first answer opens a new fork. Then check the claim still stands (The
+   Claim Rule) before item 4.
 4. **Record the decision on the issue** before any edit. The claim stays on:
 
    ```bash

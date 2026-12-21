@@ -4,9 +4,12 @@
 A claim is a comment on the issue plus the `in-progress` label. Adding a label is not a lock (two
 sessions can both add it), so the comments decide: the earliest claim comment not yet released
 wins. `claim` posts its comment, waits, reads the comments back, and deletes its own if an earlier
-claim beat it. Only the winner adds the label. A claim comment with no label is one still being
-made, and holds the issue for two minutes; after that its session is taken for dead. A release names
-the claim comment it frees, so a late one cannot free the claim that came next.
+claim beat it. Only the winner adds the label, then checks that its claim still stands. A claim
+comment with no label is one still being made, and holds the issue for two minutes; after that its
+session is taken for dead.
+
+A claim's id is its comment's id. `claim` and `join` print it on stderr, and `release` and `link`
+take it: two sessions can ask for the same branch name, so a branch does not say whose claim it is.
 
 On a public repo anyone can open an issue or comment, so neither counts by itself:
 
@@ -26,20 +29,22 @@ which the sweep also checks while the claim stays active.
                                            first, and print the counts
     issue_claim.py comments <n>            print the comments whose authors can write to the repo,
                                            one JSON object a line: id, body, created_at, author
-    issue_claim.py claim <n> <slug>        print the branch on a win; a held issue is a loss even
-                                           for the session that holds it
+    issue_claim.py claim <n> <slug>        print the branch on a win, and "claim id: <id>" on
+                                           stderr; a held issue is a loss even for the session that
+                                           holds it, and so is one labelled parked or trigger-gated
     issue_claim.py claim <n> --branch <b>  same, on existing branch <b> (local or origin)
-    issue_claim.py link <n> <held> <owner/name> <b>
-                                           record that the fix for your claim on <held> is branch
-                                           <b> of <owner/name> (pushed)
+    issue_claim.py link <n> <id> <owner/name> <b>
+                                           record that the fix for your claim <id> is branch <b> of
+                                           <owner/name> (pushed)
     issue_claim.py join <n> <seed>         claim <n> on <seed>'s claim branch (--cluster)
-    issue_claim.py release <n> <held> <reason>
-                                           release your claim on branch <held>: a release comment,
-                                           and the label comes off
-    issue_claim.py holder <n>              print branch<TAB>host<TAB>claimed-at
+    issue_claim.py release <n> <id> <reason>
+                                           release your claim <id>: a release comment, and the
+                                           label comes off
+    issue_claim.py holder <n>              print id<TAB>branch<TAB>host<TAB>claimed-at
     issue_claim.py sweep                   release dead claims on open issues
 
-Exit codes: 0 ok, 1 unclaimed (holder), 2 the claim is not yours, 3 usage or gh error.
+Exit codes: 0 ok, 1 unclaimed (holder), 2 the issue is not yours to work on, 3 usage or
+gh error.
 """
 
 import hashlib
@@ -57,7 +62,7 @@ from typing import Any
 
 LABEL = "in-progress"
 BLOCKED_LABEL = "needs-decision"
-SET_ASIDE_LABELS = {LABEL, "parked", "trigger-gated"}
+SET_ASIDE_LABELS = {"parked", "trigger-gated"}
 PRIORITY_RANK = {"priority:high": 0, "priority:low": 2}
 UNRANKED = 1  # priority:medium, or no priority label
 WRITE_PERMISSIONS = {"admin", "write"}
@@ -93,6 +98,10 @@ type Sleep = Callable[[float], None]
 
 class GhError(RuntimeError):
     pass
+
+
+class SetAside(RuntimeError):
+    """The issue carries a label that says it is not being worked."""
 
 
 def run(args: list[str]) -> str:
@@ -177,7 +186,7 @@ def backlog(runner: Runner = run) -> tuple[list[Json], list[Json], list[Json]]:
     current = [
         issue
         for issue in issues
-        if issue not in outsiders and SET_ASIDE_LABELS.isdisjoint(issue["labels"])
+        if issue not in outsiders and (SET_ASIDE_LABELS | {LABEL}).isdisjoint(issue["labels"])
     ]
     pickable = [issue for issue in current if BLOCKED_LABEL not in issue["labels"]]
     blocked = [issue for issue in current if BLOCKED_LABEL in issue["labels"]]
@@ -262,14 +271,14 @@ def post_comment(n: int, body: str, runner: Runner) -> int:
     return int(out.strip())
 
 
-def release(n: int, held: str, reason: str, runner: Runner = run) -> tuple[bool, str]:
-    """Release the claim on branch <held>. Returns (False, holder's branch) when that is not the
-    claim that stands, and then changes nothing."""
+def release(n: int, claim_id: int, reason: str, runner: Runner = run) -> tuple[bool, str]:
+    """Release claim <claim_id>. Returns (False, holder's branch) when that is not the claim that
+    stands, and then changes nothing."""
     current = active_claim(fetch_comments(n, runner))
-    if current is None or current.branch != held:
+    if current is None or current.comment_id != claim_id:
         return False, current.branch if current else "none"
     free(n, current, reason, runner)
-    return True, held
+    return True, current.branch
 
 
 def free(n: int, c: Claim | None, reason: str, runner: Runner) -> None:
@@ -308,16 +317,16 @@ def claim_branch(
     return _claim(n, branch, runner, sleep, host)
 
 
-def link(n: int, held: str, repo: str, branch: str, runner: Runner = run) -> tuple[bool, str]:
-    """Record that the fix for the live claim on <held> is <branch> of <repo>. The claim itself is
-    untouched. Returns (False, holder's branch) when <held> is not the live claim."""
+def link(n: int, claim_id: int, repo: str, branch: str, runner: Runner = run) -> tuple[bool, str]:
+    """Record that the fix for live claim <claim_id> is <branch> of <repo>. The claim itself is
+    untouched. Returns (False, holder's branch) when <claim_id> is not the live claim."""
     _check_branch(branch)
     if not REPO_RE.match(repo):
         raise ValueError(f"invalid repo, expected owner/name: {repo!r}")
     if not _branch_exists(branch, runner, repo):
         raise GhError(f"branch {branch!r} is not on {repo}; push it first")
     current = holder(n, runner)
-    if current is None or current.branch != held:
+    if current is None or current.comment_id != claim_id:
         return False, current.branch if current else "none"
     where = f"Repo: `{repo}` Branch: `{branch}` Claim: `{current.comment_id}`"
     post_comment(n, f"{LINK_PREFIX} {where}", runner)
@@ -351,6 +360,8 @@ def _claim(
     issue = fetch_issue(n, runner)
     if issue["state"] != "OPEN":
         raise GhError(f"issue #{n} is {issue['state']}, not open")
+    if aside := SET_ASIDE_LABELS & {label["name"] for label in issue["labels"]}:
+        raise SetAside(f"#{n} is labelled {', '.join(sorted(aside))} - pick the next issue")
     current = active_claim(fetch_comments(n, runner))
     if current:
         # The labels were read first, so a claim that looks unlabelled may have been labelled since.
@@ -379,6 +390,13 @@ def _claim(
             )
         return False, winner.branch
     runner(["gh", "issue", "edit", str(n), "--add-label", LABEL])
+    # A session that stalled past the grace period may have been replaced before it labelled.
+    standing = active_claim(fetch_comments(n, runner))
+    if standing is None:
+        raise GhError(f"the claim on #{n} was released while it was being made")
+    if standing.comment_id != mine:
+        return False, standing.branch
+    print(f"claim id: {mine}", file=sys.stderr)
     return True, branch
 
 
@@ -504,24 +522,28 @@ def main(argv: list[str]) -> int:
                 return _report(claim_branch(int(n), existing), pick_another.replace("{n}", n))
             case ["claim", n, slug] if not slug.startswith("-"):
                 return _report(claim(int(n), slug), pick_another.replace("{n}", n))
-            case ["link", n, held, repo, existing]:
-                lost = f"#{n} is not claimed on `{held}` (holder: `{{branch}}`) - nothing linked"
-                return _report(link(int(n), held, repo, existing), lost)
+            case ["link", n, claim_id, repo, existing]:
+                lost = f"#{n}: claim {claim_id} is gone (holder: `{{branch}}`) - nothing linked"
+                return _report(link(int(n), int(claim_id), repo, existing), lost)
             case ["join", n, seed]:
                 return _report(join(int(n), int(seed)), leave_out.replace("{n}", n))
-            case ["release", n, held, *reason] if reason:
-                lost = f"#{n} is not claimed on `{held}` (holder: `{{branch}}`) - nothing released"
-                return _report(release(int(n), held, " ".join(reason)), lost)
+            case ["release", n, claim_id, *reason] if reason:
+                lost = f"#{n}: claim {claim_id} is gone (holder: `{{branch}}`) - nothing released"
+                return _report(release(int(n), int(claim_id), " ".join(reason)), lost)
             case ["holder", n]:
                 c = holder(int(n))
                 if c is None:
                     return 1
-                print(f"{c.branch}\t{c.host or 'unknown-host'}\t{c.created_at.isoformat()}")
+                host = c.host or "unknown-host"
+                print(f"{c.comment_id}\t{c.branch}\t{host}\t{c.created_at.isoformat()}")
                 return 0
             case ["sweep"]:
                 for line in sweep():
                     print(f"released {line}")
                 return 0
+    except SetAside as exc:
+        print(exc, file=sys.stderr)
+        return 2
     except (GhError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"issue_claim: {exc}", file=sys.stderr)
         return 3
