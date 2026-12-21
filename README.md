@@ -59,10 +59,9 @@ for reviews.
 With the rules installed, the agent files a GitHub issue in the repo it is working in for each
 defect it finds and does not fix, and creates the `finding` and `priority` labels there if they
 are missing. `/fix-next` works through them, one at a time; in a public repo it takes an outsider's
-issue only once someone with access gives it a priority or `needs-decision` label. The rules also
-opt you in to the agent launching Workflows without asking first; delete the "Standing
-authorization" paragraph under Orchestrator Mode in `rules/automation.md` to be asked before each
-run.
+issue only once someone who can write to the repo labels it. The rules also opt you in to the agent
+launching Workflows without asking first; delete the "Standing authorization" paragraph under
+Orchestrator Mode in `rules/automation.md` to be asked before each run.
 
 **Skills only**
 

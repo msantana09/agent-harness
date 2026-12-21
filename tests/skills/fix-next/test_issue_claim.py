@@ -36,6 +36,7 @@ PERMISSIONS = {OWNER: "admin", "grace": "write", OUTSIDER: "read", "helper[bot]"
 OTHER_REPO = "ada/engine"
 NOW = datetime(2099, 9, 23, 18, 0, tzinfo=UTC)
 THREE_HOURS_AGO = (NOW - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
+JUST_NOW = NOW.isoformat().replace("+00:00", "Z")
 JOURNAL = "fix/issue-7-journal"
 
 
@@ -50,11 +51,21 @@ class FakeGitHub:
         branches: Iterable[str] = (),
         remote_branches: Iterable[str] = (),
         other_repos: dict[str, Json] | None = None,
+        finished_prs: Iterable[str] = (),
+        fork_prs: Iterable[str] = (),
+        visibility: str = "private",
+        opened_by: str = OWNER,
+        labelled_by: dict[str, str] | None = None,
     ) -> None:
         self.labels = set(labels)
         self.comments = [dict(c) for c in comments]
         self.next_id = 1000
         self.prs = set(prs)
+        self.finished_prs = set(finished_prs)
+        self.fork_prs = set(fork_prs)
+        self.visibility = visibility
+        self.opened_by = opened_by
+        self.labelled_by = labelled_by or {}
         self.branches = set(branches)
         self.remote_branches = set(remote_branches)
         # Another repo's branches and PRs, by owner/name; a repo missing here answers 404.
@@ -71,12 +82,19 @@ class FakeGitHub:
         match args:
             case ["gh", "issue", "view", _, "--json", _]:
                 return json.dumps({"state": "OPEN", "labels": [{"name": n} for n in self.labels]})
-            case ["gh", "api", "--paginate", _, "--jq", _]:
+            case ["gh", "api", "--paginate", path, "--jq", _] if path.endswith("/comments"):
                 return "\n".join(json.dumps(c) for c in self.comments)
+            case ["gh", "api", "--paginate", _, "--jq", _]:
+                return label_events(self.labelled_by)
+            case ["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"]:
+                return f"{self.visibility}\n"
+            case ["gh", "api", "repos/{owner}/{repo}/issues/7", "--jq", _]:
+                labels = sorted(self.labels)
+                return json.dumps({"number": 7, "author": self.opened_by, "labels": labels})
             case ["gh", "api", path, "--jq", ".permission"]:
                 return permission(path)
             case ["gh", "api", "-X", "POST", _, "-f", body, "--jq", _]:
-                new_id = self.comment(body.removeprefix("body="), author=self.me)
+                new_id = self.comment(body.removeprefix("body="), JUST_NOW, self.me)
                 if self.on_post:
                     self.on_post(self)
                     self.on_post = None
@@ -96,8 +114,12 @@ class FakeGitHub:
             case ["gh", "pr", "list", "-R", repo, *rest]:
                 return self._other_repo_prs(repo, rest)
             case ["gh", "pr", "list", *rest]:
-                head = rest[rest.index("--head") + 1]
-                return json.dumps([{"number": 1}] if head in self.prs else [])
+                head, state = rest[rest.index("--head") + 1], rest[rest.index("--state") + 1]
+                found = [{"isCrossRepository": False}] if head in self.prs else []
+                found += [{"isCrossRepository": True}] if head in self.fork_prs else []
+                if state == "all" and head in self.finished_prs:
+                    found += [{"isCrossRepository": False}]
+                return json.dumps(found)
             case ["gh", "api", path, "--jq", ".[].ref"]:
                 found = re.match(r"repos/([^/]+/[^/]+)/git/matching-refs/heads/(.+)", path)
                 assert found
@@ -137,6 +159,10 @@ def comment(
     return {"id": id, "body": body, "created_at": created_at, "author": author}
 
 
+def label_events(labelled_by: dict[str, str]) -> str:
+    return "\n".join(json.dumps({"label": n, "actor": a}) for n, a in labelled_by.items())
+
+
 def permission(path: str) -> str:
     login = path.split("/collaborators/")[1].removesuffix("/permission")
     if login not in PERMISSIONS:
@@ -150,6 +176,8 @@ def route(issues: dict[int, FakeGitHub]) -> Callable[[list[str]], str]:
     def runner(args: list[str]) -> str:
         if args[-1] == ".permission":
             return permission(args[2])
+        if args[-1] == ".visibility":
+            return "private\n"
         found = re.search(r"/issues/(\d+)/", " ".join(args))
         return issues[int(found[1] if found else args[3])](args)
 
@@ -184,9 +212,18 @@ def no_sleep(_: float) -> None:
     pass
 
 
-def backlog_repo(visibility: str, *issues: Json) -> Callable[[list[str]], str]:
+def backlog_repo(
+    visibility: str, *issues: Json, labelled_by: dict[int, str] | None = None
+) -> Callable[[list[str]], str]:
+    """A repo's open issues; `labelled_by` names who labelled an issue, the owner by default."""
+
     def runner(args: list[str]) -> str:
         match args:
+            case ["gh", "api", "--paginate", path, "--jq", _] if "/events" in path:
+                number = int(path.split("/")[-2])
+                actor = (labelled_by or {}).get(number, OWNER)
+                labels = next(i["labels"] for i in issues if i["number"] == number)
+                return label_events(dict.fromkeys(labels, actor))
             case ["gh", "api", "--paginate", _, "--jq", _]:
                 return "\n".join(json.dumps(i) for i in issues)
             case ["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"]:
@@ -232,7 +269,7 @@ def test_the_backlog_splits_off_blocked_issues_and_leaves_out_claimed_and_parked
     assert (numbers(pickable), numbers(blocked)) == ([1], [2])
 
 
-def test_a_public_repos_backlog_leaves_out_an_outsiders_issue_until_it_is_labelled() -> None:
+def test_a_public_repos_backlog_leaves_out_an_outsiders_issue_until_a_writer_labels_it() -> None:
     repo = backlog_repo(
         "public",
         issue(1),
@@ -244,11 +281,36 @@ def test_a_public_repos_backlog_leaves_out_an_outsiders_issue_until_it_is_labell
         issue(7, author="helper[bot]"),
         issue(8, author="deleted-account"),
         issue(9, author=None),
+        # An issue template's label, or one from an account that can label but not write.
+        issue(10, "priority:low", author=OUTSIDER),
+        labelled_by={10: OUTSIDER},
     )
     pickable, blocked, outsiders = issue_claim.backlog(repo)
-    assert numbers(pickable) == [1, 2, 5]
+    assert numbers(pickable) == [1, 2, 4, 5]
     assert numbers(blocked) == [6]
-    assert numbers(outsiders) == [3, 4, 7, 8, 9]
+    assert numbers(outsiders) == [3, 7, 8, 9, 10]
+
+
+def test_a_claim_refuses_an_outsiders_issue_until_a_writer_labels_it() -> None:
+    gh = FakeGitHub(["bug"], visibility="public", opened_by=OUTSIDER, labelled_by={"bug": OUTSIDER})
+    with pytest.raises(issue_claim.GhError, match="label it"):
+        issue_claim.claim(7, "fix-it", gh, no_sleep)
+    assert gh.comments == []
+    gh.labelled_by["bug"] = "grace"
+    assert issue_claim.claim(7, "fix-it", gh, no_sleep) == (True, "fix/issue-7-fix-it")
+
+
+def test_only_comments_by_people_who_can_write_are_shown_to_the_agent(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gh = FakeGitHub()
+    gh.comment("Decision: drop the column", author=OUTSIDER)
+    gh.comment("Decision: keep the column", author="grace")
+    original = issue_claim.trusted_comments
+    monkeypatch.setattr(issue_claim, "trusted_comments", lambda n: original(n, gh))
+    assert issue_claim.main(["comments", "7"]) == 0
+    printed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [(c["author"], c["body"]) for c in printed] == [("grace", "Decision: keep the column")]
 
 
 def test_a_private_repos_backlog_keeps_every_issue_whoever_opened_it() -> None:
@@ -333,11 +395,35 @@ def test_losing_a_race_deletes_own_comment_and_leaves_label_alone() -> None:
     assert issue_claim.LABEL not in gh.labels
 
 
-def test_labelled_claim_blocks_other_branches_and_is_idempotent_for_its_own() -> None:
+def test_a_held_issue_refuses_every_other_claim_even_one_with_the_same_slug() -> None:
+    # Two sessions that shorten one title the same way ask for the same branch.
     gh = claimed("fix/issue-7-first")
     assert issue_claim.claim(7, "second", gh, no_sleep) == (False, "fix/issue-7-first")
-    assert issue_claim.claim(7, "first", gh, no_sleep) == (True, "fix/issue-7-first")
+    assert issue_claim.claim(7, "first", gh, no_sleep) == (False, "fix/issue-7-first")
     assert len(gh.comments) == 1
+
+
+def test_a_claim_won_between_a_rivals_two_reads_keeps_the_issue() -> None:
+    gh = FakeGitHub()
+    won: list[tuple[bool, str]] = []
+
+    def slow_rival(args: list[str]) -> str:
+        # The rival has read the labels; the whole winning claim lands before it reads comments.
+        if args[-1] == issue_claim.COMMENT_FIELDS and not won:
+            won.append(issue_claim.claim(7, "first", gh, no_sleep))
+        return gh(args)
+
+    rival = issue_claim.claim(7, "second", slow_rival, no_sleep)
+    assert (won, rival) == ([(True, "fix/issue-7-first")], (False, "fix/issue-7-first"))
+    assert issue_claim.holder(7, gh).branch == "fix/issue-7-first"
+
+
+def test_a_claim_whose_session_died_before_labelling_it_is_replaced_later() -> None:
+    gh = FakeGitHub()
+    gh.comment(claim_body("fix/issue-7-died"))
+    won = issue_claim.claim(7, "next", gh, no_sleep, now=NOW)
+    assert won == (True, "fix/issue-7-next")
+    assert issue_claim.holder(7, gh).branch == "fix/issue-7-next"
 
 
 def test_join_claims_the_member_on_the_seed_branch_and_blocks_its_own_branch() -> None:
@@ -356,9 +442,39 @@ def test_join_needs_a_live_seed_claim() -> None:
 
 def test_release_frees_the_issue_for_the_next_claim() -> None:
     gh = claimed("fix/issue-7-first")
-    issue_claim.release(7, "verdict: needs-decision", gh)
+    issue_claim.release(7, "fix/issue-7-first", "verdict: needs-decision", gh)
     assert issue_claim.holder(7, gh) is None
     assert issue_claim.claim(7, "second", gh, no_sleep) == (True, "fix/issue-7-second")
+
+
+def test_releasing_a_claim_that_was_replaced_leaves_the_new_one_alone() -> None:
+    gh = claimed("fix/issue-7-new")
+    released = issue_claim.release(7, "fix/issue-7-old", "giving up", gh)
+    assert released == (False, "fix/issue-7-new")
+    assert issue_claim.holder(7, gh).branch == "fix/issue-7-new"
+
+
+def test_a_slow_sweep_does_not_free_the_claim_that_replaced_the_dead_one() -> None:
+    gh = claimed("fix/issue-7-dead")
+    replaced: list[tuple[bool, str]] = []
+
+    def slow_sweep(args: list[str]) -> str:
+        # It has judged the old claim dead; another sweep and a new claim land before it posts.
+        if "POST" in args and not replaced:
+            issue_claim.sweep(gh, NOW, host="here")
+            replaced.append(issue_claim.claim(7, "next", gh, no_sleep))
+        return gh(args)
+
+    issue_claim.sweep(slow_sweep, NOW, host="here")
+    assert replaced == [(True, "fix/issue-7-next")]
+    assert issue_claim.holder(7, gh).branch == "fix/issue-7-next"
+
+
+@pytest.mark.parametrize("gone", ["finished_prs", "fork_prs"])
+def test_sweep_releases_a_claim_whose_only_pr_is_finished_or_a_forks(gone: str) -> None:
+    prs: Json = {gone: ["fix/issue-7-a"]}
+    gh = claimed("fix/issue-7-a", **prs)
+    assert issue_claim.sweep(gh, NOW, host="here") == ["#7: fix/issue-7-a"]
 
 
 def test_sweep_releases_a_claim_with_no_branch_or_pr_after_two_hours_on_its_own_host() -> None:
@@ -422,7 +538,7 @@ def test_claim_branch_refuses_an_option_like_name_before_running_git(branch: str
             ["claim", "7", "--branch", "work/ledger"],
             2,
             "",
-            "#7 is claimed by another session on `work/other`",
+            "#7 is already claimed on `work/other`",
         ),
         (
             FakeGitHub(branches=["work/ledger"]),
@@ -526,7 +642,7 @@ def test_a_link_written_for_a_claim_replaced_before_it_posted_keeps_nothing() ->
 
 def test_a_link_posted_before_a_release_does_not_keep_the_next_claim() -> None:
     gh = linked_claim(branches={"fix/journal"})
-    issue_claim.release(7, "handed back", gh)
+    issue_claim.release(7, JOURNAL, "handed back", gh)
     gh.comment(claim_body("fix/issue-7-next"))
     gh.labels.add(issue_claim.LABEL)
     assert issue_claim.sweep(gh, NOW, host="here") == ["#7: fix/issue-7-next"]

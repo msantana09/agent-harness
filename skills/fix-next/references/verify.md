@@ -12,8 +12,9 @@ directly and name the number only in a PR title or a `Closes #<n>` line, never c
 - `git log origin/<integration branch> --oneline --grep '#<n>'`
 - `gh pr list --state all --search '<n> in:title'` (a bare `--search '<n>'` over-matches: it hits
   any PR body holding those digits)
-- `gh issue view <n> --json closedByPullRequestsReferences,comments`: the PRs whose body closes
-  the issue, which a title search misses, and `PR:` or link comments naming one in another repo.
+- `gh issue view <n> --json closedByPullRequestsReferences`: the PRs whose body closes the issue,
+  which a title search misses.
+- `issue_claim.py comments <n>`: `PR:` or link comments naming a PR or branch in another repo.
   Check a link's branch with
   `gh pr list --state all --head <branch> --json url,state,isCrossRepository` from that repo's
   checkout, skipping fork PRs: the head filter matches the branch name alone.
@@ -38,7 +39,7 @@ A reproduction that needs a worktree is fine: the issue is already claimed and `
 
 An issue's own "check first" or "needs a data check" step is part of this verdict. Run it read-only
 on the environment holding the data before the fix, or
-`issue_claim.py release <n> "unsized: <unblock condition>"` with that check as the condition. The
+`issue_claim.py release <n> $B "unsized: <unblock condition>"` with that check as the condition. The
 old code's own assumption and a code reading of the same premise do not replace it.
 
 ## Verdicts
@@ -58,9 +59,10 @@ old code's own assumption and a code reading of the same premise do not replace 
   is the decision. "Customer-visible" means a customer would see a different result in the
   product (UI behaviour, output values, exported data); internal refactors, logging, tests, dev
   tooling and admin-only scripts are not, and are fixed directly. →
-  `issue_claim.py release <n> "needs a decision"`, then
+  `issue_claim.py release <n> $B "needs a decision"`, then
   `gh issue edit <n> --add-label needs-decision` and comment the one decision it needs. A later
-  run's decision mode picks it up. A cluster run keeps it instead (step 1c).
+  run's decision mode picks it up. Decision mode and a cluster run keep the claim instead, and ask
+  (steps 1b and 1c).
 - **Carries `needs-decision` with no recorded decision**, whichever path picked it (`--issue`, a
   cluster's lone remaining seed) → step 1b from its research item before any fix. A cluster with
   other members left asks in its decision round instead.
