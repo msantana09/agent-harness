@@ -1,6 +1,7 @@
 """fix-next's backlog and claims, driven through the gh and git command lines the script sends."""
 
 import importlib.util
+import itertools
 import json
 import re
 import socket
@@ -407,35 +408,42 @@ def test_a_held_issue_refuses_every_other_claim_even_one_with_the_same_slug() ->
     assert len(gh.comments) == 1
 
 
-def test_a_claim_won_between_a_rivals_two_reads_keeps_the_issue() -> None:
-    gh = FakeGitHub()
-    won: list[tuple[bool, str]] = []
+def claim_with_a_rival_at(step: int, gh: FakeGitHub) -> tuple[list[bool], str] | None:
+    """Claim issue 7 while a rival's whole claim, for the same branch, lands before command <step>.
+    Each sees the other's claim as older than the grace period. Returns who won, as [first session,
+    rival, rival's claim stands], and the command; None when <step> is past the last command."""
+    later = NOW + timedelta(minutes=3)
+    sent: list[list[str]] = []
+    rival: list[tuple[bool, int]] = []
 
-    def slow_rival(args: list[str]) -> str:
-        # The rival has read the labels; the whole winning claim lands before it reads comments.
-        if args[-1] == issue_claim.COMMENT_FIELDS and not won:
-            won.append(issue_claim.claim(7, "first", gh, no_sleep))
+    def interrupted(args: list[str]) -> str:
+        if len(sent) == step:
+            won, _ = issue_claim.claim(7, "same", gh, no_sleep, now=later)
+            rival.append((won, claim_id(gh)))
+        sent.append(args)
         return gh(args)
 
-    rival = issue_claim.claim(7, "second", slow_rival, no_sleep)
-    assert (won, rival) == ([(True, "fix/issue-7-first")], (False, "fix/issue-7-first"))
-    assert issue_claim.holder(7, gh).branch == "fix/issue-7-first"
+    won, _ = issue_claim.claim(7, "same", interrupted, no_sleep, now=later)
+    if not rival:
+        return None
+    rival_won, rival_id = rival[0]
+    return [won, rival_won, claim_id(gh) == rival_id and rival_won], " ".join(sent[step])
 
 
-def test_a_session_that_stalls_before_labelling_loses_to_the_claim_that_replaced_it() -> None:
-    gh = FakeGitHub()
-    replacement: list[tuple[bool, str]] = []
-
-    def stalled(args: list[str]) -> str:
-        if "--add-label" in args and not replacement:
-            later = NOW + timedelta(minutes=3)
-            replacement.append(issue_claim.claim(7, "second", gh, no_sleep, now=later))
-        return gh(args)
-
-    first = issue_claim.claim(7, "first", stalled, no_sleep)
-    assert replacement == [(True, "fix/issue-7-second")]
-    assert first == (False, "fix/issue-7-second")
-    assert issue_claim.holder(7, gh).branch == "fix/issue-7-second"
+@pytest.mark.parametrize("abandoned", [False, True], ids=["free", "abandoned-unlabelled"])
+def test_one_session_wins_wherever_another_ones_whole_claim_lands_in_its_own(
+    abandoned: bool,
+) -> None:
+    for step in itertools.count():
+        gh = FakeGitHub()
+        if abandoned:
+            gh.comment(claim_body("fix/issue-7-died"))
+        outcome = claim_with_a_rival_at(step, gh)
+        if outcome is None:
+            assert step > 5  # every command had its turn
+            return
+        (won, rival_won, rival_holds), command = outcome
+        assert won != rival_won and rival_holds == rival_won, f"rival before: {command}"
 
 
 @pytest.mark.parametrize("label", ["parked", "trigger-gated"])
@@ -459,17 +467,22 @@ def test_a_claim_whose_session_died_before_labelling_it_is_replaced_later() -> N
 
 
 def test_join_claims_the_member_on_the_seed_branch_and_blocks_its_own_branch() -> None:
-    member = FakeGitHub()
-    gh = route({7: claimed("fix/issue-7-seed"), 8: member})
-    assert issue_claim.join(8, 7, gh, no_sleep) == (True, "fix/issue-7-seed")
+    seed = claimed("fix/issue-7-seed")
+    gh = route({7: seed, 8: FakeGitHub()})
+    assert issue_claim.join(8, 7, claim_id(seed), gh, no_sleep) == (True, "fix/issue-7-seed")
     assert issue_claim.holder(8, gh).branch == "fix/issue-7-seed"
     assert issue_claim.claim(8, "solo", gh, no_sleep) == (False, "fix/issue-7-seed")
 
 
-def test_join_needs_a_live_seed_claim() -> None:
-    gh = route({7: FakeGitHub(), 8: FakeGitHub()})
-    with pytest.raises(issue_claim.GhError, match="#7 has no live claim"):
-        issue_claim.join(8, 7, gh, no_sleep)
+def test_join_refuses_a_seed_that_another_session_has_claimed_since() -> None:
+    # The new session shortened the seed's title the same way, so only the claim ids differ.
+    seed, member = claimed("fix/issue-7-seed"), FakeGitHub()
+    stale = claim_id(seed)
+    issue_claim.sweep(seed, NOW, host="here")
+    assert issue_claim.claim(7, "seed", seed, no_sleep) == (True, "fix/issue-7-seed")
+    with pytest.raises(issue_claim.GhError, match=f"claim {stale} on #7 is gone"):
+        issue_claim.join(8, 7, stale, route({7: seed, 8: member}), no_sleep)
+    assert member.comments == []
 
 
 def test_release_frees_the_issue_for_the_next_claim() -> None:
@@ -663,7 +676,7 @@ def test_sweep_releases_a_linked_claim_once_nothing_is_left_in_either_repo() -> 
     assert issue_claim.sweep(gh, NOW, host="here") == [f"#7: {JOURNAL}"]
 
 
-def test_a_link_written_for_a_claim_replaced_before_it_posted_keeps_nothing() -> None:
+def test_a_link_written_for_a_claim_replaced_before_it_posted_fails_and_keeps_nothing() -> None:
     other = {"prs": set(), "branches": {"fix/journal"}}
     gh = FakeGitHub(
         labels=[issue_claim.LABEL],
@@ -679,8 +692,8 @@ def test_a_link_written_for_a_claim_replaced_before_it_posted_keeps_nothing() ->
         ]
 
     gh.on_post = replace_claim
-    issue_claim.link(7, 1, OTHER_REPO, "fix/journal", gh)
-    assert issue_claim.holder(7, gh).branch == "fix/issue-7-other"
+    linked = issue_claim.link(7, 1, OTHER_REPO, "fix/journal", gh)
+    assert linked == (False, "fix/issue-7-other")
     assert issue_claim.sweep(gh, NOW, host="here") == ["#7: fix/issue-7-other"]
 
 

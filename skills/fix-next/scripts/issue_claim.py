@@ -6,7 +6,8 @@ sessions can both add it), so the comments decide: the earliest claim comment no
 wins. `claim` posts its comment, waits, reads the comments back, and deletes its own if an earlier
 claim beat it. Only the winner adds the label, then checks that its claim still stands. A claim
 comment with no label is one still being made, and holds the issue for two minutes; after that its
-session is taken for dead.
+session is taken for dead. Whether a claim still stands is read after the last write that depends
+on it, never only before.
 
 A claim's id is its comment's id. `claim` and `join` print it on stderr, and `release` and `link`
 take it: two sessions can ask for the same branch name, so a branch does not say whose claim it is.
@@ -36,7 +37,8 @@ which the sweep also checks while the claim stays active.
     issue_claim.py link <n> <id> <owner/name> <b>
                                            record that the fix for your claim <id> is branch <b> of
                                            <owner/name> (pushed)
-    issue_claim.py join <n> <seed>         claim <n> on <seed>'s claim branch (--cluster)
+    issue_claim.py join <n> <seed> <id>    claim <n> on the branch of your claim <id> on <seed>
+                                           (--cluster)
     issue_claim.py release <n> <id> <reason>
                                            release your claim <id>: a release comment, and the
                                            label comes off
@@ -319,7 +321,8 @@ def claim_branch(
 
 def link(n: int, claim_id: int, repo: str, branch: str, runner: Runner = run) -> tuple[bool, str]:
     """Record that the fix for live claim <claim_id> is <branch> of <repo>. The claim itself is
-    untouched. Returns (False, holder's branch) when <claim_id> is not the live claim."""
+    untouched. Returns (False, holder's branch) when <claim_id> is not the live claim, or stopped
+    being it before the link landed."""
     _check_branch(branch)
     if not REPO_RE.match(repo):
         raise ValueError(f"invalid repo, expected owner/name: {repo!r}")
@@ -330,16 +333,26 @@ def link(n: int, claim_id: int, repo: str, branch: str, runner: Runner = run) ->
         return False, current.branch if current else "none"
     where = f"Repo: `{repo}` Branch: `{branch}` Claim: `{current.comment_id}`"
     post_comment(n, f"{LINK_PREFIX} {where}", runner)
+    # A linked claim outlives the sweep, so one that stands now stays.
+    current = holder(n, runner)
+    if current is None or current.comment_id != claim_id:
+        return False, current.branch if current else "none"
     return True, branch
 
 
 def join(
-    n: int, seed: int, runner: Runner = run, sleep: Sleep = time.sleep, host: str | None = None
+    n: int,
+    seed: int,
+    seed_claim_id: int,
+    runner: Runner = run,
+    sleep: Sleep = time.sleep,
+    host: str | None = None,
 ) -> tuple[bool, str]:
-    """Claim <n> on <seed>'s live claim branch, so one cluster branch keeps every claim alive."""
+    """Claim <n> on the branch of live claim <seed_claim_id> on <seed>, so one cluster branch keeps
+    every claim alive."""
     seed_claim = holder(seed, runner)
-    if seed_claim is None:
-        raise GhError(f"#{seed} has no live claim to join")
+    if seed_claim is None or seed_claim.comment_id != seed_claim_id:
+        raise GhError(f"claim {seed_claim_id} on #{seed} is gone; nothing joined it")
     return _claim(n, seed_claim.branch, runner, sleep, host)
 
 
@@ -357,17 +370,6 @@ def _claim(
     now: datetime | None = None,
 ) -> tuple[bool, str]:
     _check_branch(branch)
-    issue = fetch_issue(n, runner)
-    if issue["state"] != "OPEN":
-        raise GhError(f"issue #{n} is {issue['state']}, not open")
-    if aside := SET_ASIDE_LABELS & {label["name"] for label in issue["labels"]}:
-        raise SetAside(f"#{n} is labelled {', '.join(sorted(aside))} - pick the next issue")
-    current = active_claim(fetch_comments(n, runner))
-    if current:
-        # The labels were read first, so a claim that looks unlabelled may have been labelled since.
-        age = ((now or datetime.now(UTC)) - current.created_at).total_seconds()
-        if has_label(issue) or age < UNLABELLED_GRACE_S:
-            return False, current.branch
     if is_public(runner):
         path = f"repos/{{owner}}/{{repo}}/issues/{n}"
         opened = json.loads(runner(["gh", "api", path, "--jq", ONE_ISSUE_FIELDS]))
@@ -375,7 +377,18 @@ def _claim(
             raise GhError(
                 f"nobody who can write to this repo opened or labelled #{n}; label it to let it in"
             )
+    # The label goes on after its claim comment, so it is read after it too: read first, it would
+    # miss a claim finished between the two reads.
+    current = active_claim(fetch_comments(n, runner))
+    issue = fetch_issue(n, runner)
+    if issue["state"] != "OPEN":
+        raise GhError(f"issue #{n} is {issue['state']}, not open")
+    if aside := SET_ASIDE_LABELS & {label["name"] for label in issue["labels"]}:
+        raise SetAside(f"#{n} is labelled {', '.join(sorted(aside))} - pick the next issue")
     if current:
+        age = ((now or datetime.now(UTC)) - current.created_at).total_seconds()
+        if has_label(issue) or age < UNLABELLED_GRACE_S:
+            return False, current.branch
         post_release(n, current, "its session never labelled it", runner)
     host = host or this_host()
     mine = post_comment(n, f"{CLAIM_PREFIX} Branch: `{branch}` Host: `{host}`", runner)
@@ -525,8 +538,9 @@ def main(argv: list[str]) -> int:
             case ["link", n, claim_id, repo, existing]:
                 lost = f"#{n}: claim {claim_id} is gone (holder: `{{branch}}`) - nothing linked"
                 return _report(link(int(n), int(claim_id), repo, existing), lost)
-            case ["join", n, seed]:
-                return _report(join(int(n), int(seed)), leave_out.replace("{n}", n))
+            case ["join", n, seed, seed_claim_id]:
+                outcome = join(int(n), int(seed), int(seed_claim_id))
+                return _report(outcome, leave_out.replace("{n}", n))
             case ["release", n, claim_id, *reason] if reason:
                 lost = f"#{n}: claim {claim_id} is gone (holder: `{{branch}}`) - nothing released"
                 return _report(release(int(n), int(claim_id), " ".join(reason)), lost)
