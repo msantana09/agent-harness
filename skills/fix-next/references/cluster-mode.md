@@ -11,8 +11,8 @@ before the decision round (item 5).
    newest in the top level; `--issue <n>`: that issue); the first issue that shares a file, a
    module, or a root cause with another pool issue is the seed, and up to N-1 of those related
    issues are its members. A shared title prefix alone is not a cluster. Read titles and cited
-   paths first, bodies only for candidates. No issue has a partner → say so and take step 1's
-   routing instead.
+   paths first, bodies only for candidates. No issue has a partner → say so and route on step 1's
+   counts as if `--cluster` had not been passed; the other flags still apply.
 2. **Claim and verify the seed** (The Claim Rule, step 2). A dead seed is closed as step 2 says;
    pick the cluster again. The seed's branch `$B` is the cluster's branch.
 3. **Join each member to `$B`**, then verify it (step 2):
