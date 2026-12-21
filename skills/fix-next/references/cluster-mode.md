@@ -23,16 +23,17 @@ before the decision round (item 5).
 
    Exit 2 → another session holds it: drop it. A fixed, unverifiable or unreachable member is
    closed as step 2 says and drops out; so does one with another session's open PR, after
-   `issue_claim.py release <n> $B "<why>"`. A member that needs a never-decide-alone call stays in:
-   it goes to the decision round, not to the `needs-decision` label. If only the seed is left,
+   `issue_claim.py release <n> <id> "<why>"`. A member that needs a never-decide-alone call stays
+   in: it goes to the decision round, not to the `needs-decision` label. If only the seed is left,
    finish as a single-issue run.
 4. **Create `$B`'s worktree now** (step 3 item 1). The sweep keeps every claim on `$B` alive only
    while the branch exists, and the decision round can outlast its two hours.
-5. **Decision round**, when a member needs a decision, or on `--confirm`. Research each decision
-   at the binding surface (step 1b item 2). Write the roster (one line per member: number, what
-   its fix changes) and two or three lines of background per decision, then call
-   `AskUserQuestion` in the same turn: one question per decision, up to 4 per call, another call
-   for the rest. `--confirm` adds "work this cluster?". Record each decision on its issue (step 1b
+5. **Decision round**, when a member needs a decision, or on `--confirm`. Research each decision at
+   the binding surface (step 1b item 2). Write the roster (one line per member: number, what its fix
+   changes) and two or three lines of background per decision, then call `AskUserQuestion` in the
+   same turn: one question per decision, up to 4 per call, another call for the rest. `--confirm`
+   adds "work this cluster?". Once the answers are in, check that every member's own claim still
+   stands (The Claim Rule) and drop any that does not. Record each decision on its issue (step 1b
    item 4); a "don't" or "not now" answer closes or parks that member (step 1b item 5). A "no" to
    the cluster releases every claim and removes the worktree.
 6. **Fix and review.** A fix that lands in another repo follows `cross-repo.md` from here on. On

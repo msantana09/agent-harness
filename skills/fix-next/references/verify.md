@@ -35,12 +35,13 @@ Check against `origin/<integration branch>`, since the main tree may sit on a fe
 `git grep -n <pattern> origin/<integration branch> -- <path>` and
 `git show origin/<integration branch>:<file>`. Does the cited file, function or route still exist,
 and is the claimed defect still present (grep the pattern, `git log -S` the fix, read the lines)?
-A reproduction that needs a worktree is fine: the issue is already claimed and `$B` is the branch.
+A reproduction that needs a worktree is fine: the issue is already claimed and `$B` is the branch
+(never in a `--dry-run`, which claims nothing).
 
 An issue's own "check first" or "needs a data check" step is part of this verdict. Run it read-only
 on the environment holding the data before the fix, or
-`issue_claim.py release <n> $B "unsized: <unblock condition>"` with that check as the condition. The
-old code's own assumption and a code reading of the same premise do not replace it.
+`issue_claim.py release <n> <id> "unsized: <unblock condition>"` with that check as the condition.
+The old code's own assumption and a code reading of the same premise do not replace it.
 
 ## Verdicts
 
@@ -59,7 +60,7 @@ old code's own assumption and a code reading of the same premise do not replace 
   is the decision. "Customer-visible" means a customer would see a different result in the
   product (UI behaviour, output values, exported data); internal refactors, logging, tests, dev
   tooling and admin-only scripts are not, and are fixed directly. →
-  `issue_claim.py release <n> $B "needs a decision"`, then
+  `issue_claim.py release <n> <id> "needs a decision"`, then
   `gh issue edit <n> --add-label needs-decision` and comment the one decision it needs. A later
   run's decision mode picks it up. Decision mode and a cluster run keep the claim instead, and ask
   (steps 1b and 1c).
