@@ -23,9 +23,9 @@ before the decision round (item 5).
 
    Exit 2 → another session holds it: drop it. A fixed, unverifiable or unreachable member is
    closed as step 2 says and drops out; so does one with another session's open PR, after
-   `issue_claim.py release <n> "<why>"`. A member that needs a never-decide-alone call stays in: it
-   goes to the decision round, not to the `needs-decision` label. If only the seed is left, finish
-   as a single-issue run.
+   `issue_claim.py release <n> $B "<why>"`. A member that needs a never-decide-alone call stays in:
+   it goes to the decision round, not to the `needs-decision` label. If only the seed is left,
+   finish as a single-issue run.
 4. **Create `$B`'s worktree now** (step 3 item 1). The sweep keeps every claim on `$B` alive only
    while the branch exists, and the decision round can outlast its two hours.
 5. **Decision round**, when a member needs a decision, or on `--confirm`. Research each decision

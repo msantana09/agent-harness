@@ -2,17 +2,18 @@
 """List the issues fix-next may pick, and claim, release and inspect its claims on GitHub.
 
 A claim is a comment on the issue plus the `in-progress` label. Adding a label is not a lock (two
-sessions can both add it), so the comments decide: after a release comment, the earliest claim
-comment wins. `claim` posts its comment, waits, reads the comments back, and deletes its own if an
-earlier claim beat it. Only the winner adds the label.
+sessions can both add it), so the comments decide: the earliest claim comment not yet released
+wins. `claim` posts its comment, waits, reads the comments back, and deletes its own if an earlier
+claim beat it. Only the winner adds the label. A claim comment with no label is one still being
+made, and holds the issue for two minutes; after that its session is taken for dead. A release names
+the claim comment it frees, so a late one cannot free the claim that came next.
 
 On a public repo anyone can open an issue or comment, so neither counts by itself:
 
-* `backlog` lists an issue there only when its author can write to the repo or it has a
-  `priority:` or `needs-decision` label, which an outsider cannot add. The rest are named on
-  stderr, not listed.
+* `backlog` lists an issue there, and `claim` and `join` take one, only when someone who can write
+  to the repo opened it or put on a label it still has. `backlog` names the rest on stderr.
 * A claim, link or release comment counts only when its author can write to the repo, on private
-  repos too.
+  repos too. `comments` prints an issue's comments under the same rule.
 
 A claim names its machine by a hash of the hostname and home folder, never by the hostname.
 
@@ -23,17 +24,22 @@ which the sweep also checks while the claim stays active.
     issue_claim.py backlog <folder>        write issues.json (pickable) and blocked.json
                                            (needs-decision) there, highest priority then oldest
                                            first, and print the counts
-    issue_claim.py claim <n> <slug>        print the branch on a win
+    issue_claim.py comments <n>            print the comments whose authors can write to the repo,
+                                           one JSON object a line: id, body, created_at, author
+    issue_claim.py claim <n> <slug>        print the branch on a win; a held issue is a loss even
+                                           for the session that holds it
     issue_claim.py claim <n> --branch <b>  same, on existing branch <b> (local or origin)
     issue_claim.py link <n> <held> <owner/name> <b>
                                            record that the fix for your claim on <held> is branch
                                            <b> of <owner/name> (pushed)
     issue_claim.py join <n> <seed>         claim <n> on <seed>'s claim branch (--cluster)
-    issue_claim.py release <n> <reason>    release comment + remove the label
+    issue_claim.py release <n> <held> <reason>
+                                           release your claim on branch <held>: a release comment,
+                                           and the label comes off
     issue_claim.py holder <n>              print branch<TAB>host<TAB>claimed-at
     issue_claim.py sweep                   release dead claims on open issues
 
-Exit codes: 0 ok, 1 unclaimed (holder), 2 another session holds the claim, 3 usage or gh error.
+Exit codes: 0 ok, 1 unclaimed (holder), 2 the claim is not yours, 3 usage or gh error.
 """
 
 import hashlib
@@ -52,12 +58,12 @@ from typing import Any
 LABEL = "in-progress"
 BLOCKED_LABEL = "needs-decision"
 SET_ASIDE_LABELS = {LABEL, "parked", "trigger-gated"}
-PRIORITY_PREFIX = "priority:"
 PRIORITY_RANK = {"priority:high": 0, "priority:low": 2}
 UNRANKED = 1  # priority:medium, or no priority label
 WRITE_PERMISSIONS = {"admin", "write"}
 CLAIM_PREFIX = "Claimed by a fix-next session."
 RELEASE_PREFIX = "Released fix-next claim"
+RELEASED_ID_RE = re.compile(r"^Released fix-next claim on `[^`]+` \(claim (\d+)\)")
 LINK_PREFIX = "Fix-next claim's fix lands in another repo."
 CLAIM_RE = re.compile(
     r"^Claimed by a fix-next session\. Branch: `([^`]+)`(?:.*?Host: `([^`]+)`)?", re.S
@@ -72,8 +78,11 @@ ISSUE_FIELDS = (
     ".[] | select(.pull_request | not) | {number, title, body, url: .html_url,"
     " createdAt: .created_at, author: .user.login, labels: [.labels[].name]}"
 )
+ONE_ISSUE_FIELDS = "{number, author: .user.login, labels: [.labels[].name]}"
+LABEL_EVENT_FIELDS = '.[] | select(.event == "labeled") | {label: .label.name, actor: .actor.login}'
 COMMENT_FIELDS = ".[] | {id, body, created_at, author: .user.login}"
 READBACK_DELAY_S = 3
+UNLABELLED_GRACE_S = 120
 STALE_SAME_HOST_S = 2 * 3600
 STALE_OTHER_HOST_S = 24 * 3600
 
@@ -134,11 +143,29 @@ def rank(issue: Json) -> tuple[int, str]:
     return min(levels, default=UNRANKED), issue["createdAt"]
 
 
-def vouched(issue: Json) -> bool:
-    """Whether someone with access to the repo has labelled the issue for this backlog."""
-    return any(
-        label.startswith(PRIORITY_PREFIX) or label == BLOCKED_LABEL for label in issue["labels"]
-    )
+def is_public(runner: Runner) -> bool:
+    out = runner(["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"])
+    return out.strip() == "public"
+
+
+def outsiders_among(issues: list[Json], runner: Runner) -> list[Json]:
+    """The issues that nobody who can write to the repo opened or labelled. Who put a label on
+    decides, not its name: an issue template labels in its author's name, and some accounts can
+    label but not write."""
+    trusted = writers((issue["author"] for issue in issues), runner)
+    unknown = [issue for issue in issues if issue["author"] not in trusted]
+    return [issue for issue in unknown if not writers(labellers(issue, runner), runner)]
+
+
+def labellers(issue: Json, runner: Runner) -> set[str | None]:
+    """Who last put on each label the issue has now."""
+    if not issue["labels"]:
+        return set()
+    path = f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/events?per_page=100"
+    out = runner(["gh", "api", "--paginate", path, "--jq", LABEL_EVENT_FIELDS])
+    events = [json.loads(line) for line in out.splitlines() if line.strip()]
+    latest = {event["label"]: event["actor"] for event in events}
+    return {latest[label] for label in issue["labels"] if label in latest}
 
 
 def backlog(runner: Runner = run) -> tuple[list[Json], list[Json], list[Json]]:
@@ -146,11 +173,7 @@ def backlog(runner: Runner = run) -> tuple[list[Json], list[Json], list[Json]]:
     listing = "repos/{owner}/{repo}/issues?state=open&per_page=100"
     out = runner(["gh", "api", "--paginate", listing, "--jq", ISSUE_FIELDS])
     issues = sorted((json.loads(line) for line in out.splitlines() if line.strip()), key=rank)
-    outsiders: list[Json] = []
-    if runner(["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"]).strip() == "public":
-        unvouched = [issue for issue in issues if not vouched(issue)]
-        trusted = writers((issue["author"] for issue in unvouched), runner)
-        outsiders = [issue for issue in unvouched if issue["author"] not in trusted]
+    outsiders = outsiders_among(issues, runner) if is_public(runner) else []
     current = [
         issue
         for issue in issues
@@ -170,18 +193,21 @@ def write_backlog(folder: Path, runner: Runner = run) -> None:
         numbers = " ".join(f"#{issue['number']}" for issue in outsiders)
         print(
             f"left out {len(outsiders)} opened by people who cannot write to this repo: {numbers}"
-            " (a priority label lets one in)",
+            " (a label from someone who can write lets one in)",
             file=sys.stderr,
         )
 
 
 def active_claim(comments: list[Json]) -> Claim | None:
-    """Earliest claim comment after the last release comment, ignoring labels."""
+    """The earliest claim comment not yet released, ignoring labels. A release that names no claim
+    comment frees whichever claim stands."""
     active: Claim | None = None
     for comment in sorted(comments, key=lambda comment: comment["id"]):
         body = comment["body"]
         if body.startswith(RELEASE_PREFIX):
-            active = None
+            named = RELEASED_ID_RE.match(body)
+            if named is None or (active and active.comment_id == int(named[1])):
+                active = None
         elif active is None and (m := CLAIM_RE.match(body)):
             created = datetime.fromisoformat(comment["created_at"])
             active = Claim(comment["id"], m.group(1), m.group(2), created)
@@ -198,15 +224,21 @@ def links(comments: list[Json], claim: Claim) -> list[tuple[str, str]]:
     ]
 
 
-def fetch_comments(n: int, runner: Runner) -> list[Json]:
-    """The claim, link and release comments on the issue whose authors can write to the repo."""
+def trusted_comments(
+    n: int, runner: Runner = run, prefixes: str | tuple[str, ...] = ""
+) -> list[Json]:
+    """The issue's comments that start with one of *prefixes* and whose authors can write here."""
     path = f"repos/{{owner}}/{{repo}}/issues/{n}/comments"
     out = runner(["gh", "api", "--paginate", path, "--jq", COMMENT_FIELDS])
     comments = [json.loads(line) for line in out.splitlines() if line.strip()]
-    prefixes = (CLAIM_PREFIX, LINK_PREFIX, RELEASE_PREFIX)
-    ours = [comment for comment in comments if comment["body"].startswith(prefixes)]
-    trusted = writers((comment["author"] for comment in ours), runner)
-    return [comment for comment in ours if comment["author"] in trusted]
+    found = [comment for comment in comments if comment["body"].startswith(prefixes)]
+    trusted = writers((comment["author"] for comment in found), runner)
+    return [comment for comment in found if comment["author"] in trusted]
+
+
+def fetch_comments(n: int, runner: Runner) -> list[Json]:
+    """The claim, link and release comments."""
+    return trusted_comments(n, runner, (CLAIM_PREFIX, LINK_PREFIX, RELEASE_PREFIX))
 
 
 def fetch_issue(n: int, runner: Runner) -> Json:
@@ -230,17 +262,40 @@ def post_comment(n: int, body: str, runner: Runner) -> int:
     return int(out.strip())
 
 
-def release(n: int, reason: str, runner: Runner = run, branch: str | None = None) -> None:
-    held = branch or (c.branch if (c := active_claim(fetch_comments(n, runner))) else "none")
-    post_comment(n, f"{RELEASE_PREFIX} on `{held}`: {reason}", runner)
+def release(n: int, held: str, reason: str, runner: Runner = run) -> tuple[bool, str]:
+    """Release the claim on branch <held>. Returns (False, holder's branch) when that is not the
+    claim that stands, and then changes nothing."""
+    current = active_claim(fetch_comments(n, runner))
+    if current is None or current.branch != held:
+        return False, current.branch if current else "none"
+    free(n, current, reason, runner)
+    return True, held
+
+
+def free(n: int, c: Claim | None, reason: str, runner: Runner) -> None:
+    """Release claim *c* and take the label off. The label carries no owner, so a claim that landed
+    in between gets it back."""
+    if c:
+        post_release(n, c, reason, runner)
     runner(["gh", "issue", "edit", str(n), "--remove-label", LABEL])
+    if active_claim(fetch_comments(n, runner)):
+        runner(["gh", "issue", "edit", str(n), "--add-label", LABEL])
+
+
+def post_release(n: int, c: Claim, reason: str, runner: Runner) -> None:
+    post_comment(n, f"{RELEASE_PREFIX} on `{c.branch}` (claim {c.comment_id}): {reason}", runner)
 
 
 def claim(
-    n: int, slug: str, runner: Runner = run, sleep: Sleep = time.sleep, host: str | None = None
+    n: int,
+    slug: str,
+    runner: Runner = run,
+    sleep: Sleep = time.sleep,
+    host: str | None = None,
+    now: datetime | None = None,
 ) -> tuple[bool, str]:
     """Return (won, branch). On a loss, branch is the holder's."""
-    return _claim(n, branch_for(n, slug), runner, sleep, host)
+    return _claim(n, branch_for(n, slug), runner, sleep, host, now)
 
 
 def claim_branch(
@@ -284,17 +339,33 @@ def _check_branch(branch: str) -> None:
         raise ValueError(f"invalid branch name: {branch!r}")
 
 
-def _claim(n: int, branch: str, runner: Runner, sleep: Sleep, host: str | None) -> tuple[bool, str]:
+def _claim(
+    n: int,
+    branch: str,
+    runner: Runner,
+    sleep: Sleep,
+    host: str | None,
+    now: datetime | None = None,
+) -> tuple[bool, str]:
     _check_branch(branch)
     issue = fetch_issue(n, runner)
     if issue["state"] != "OPEN":
         raise GhError(f"issue #{n} is {issue['state']}, not open")
     current = active_claim(fetch_comments(n, runner))
-    if current and has_label(issue):
-        return current.branch == branch, current.branch
     if current:
-        # A claim comment with no label: its session died between posting and labelling.
-        post_comment(n, f"{RELEASE_PREFIX} on `{current.branch}`: claim was never labelled", runner)
+        # The labels were read first, so a claim that looks unlabelled may have been labelled since.
+        age = ((now or datetime.now(UTC)) - current.created_at).total_seconds()
+        if has_label(issue) or age < UNLABELLED_GRACE_S:
+            return False, current.branch
+    if is_public(runner):
+        path = f"repos/{{owner}}/{{repo}}/issues/{n}"
+        opened = json.loads(runner(["gh", "api", path, "--jq", ONE_ISSUE_FIELDS]))
+        if outsiders_among([opened], runner):
+            raise GhError(
+                f"nobody who can write to this repo opened or labelled #{n}; label it to let it in"
+            )
+    if current:
+        post_release(n, current, "its session never labelled it", runner)
     host = host or this_host()
     mine = post_comment(n, f"{CLAIM_PREFIX} Branch: `{branch}` Host: `{host}`", runner)
     sleep(READBACK_DELAY_S)
@@ -324,16 +395,19 @@ def _branch_exists(branch: str, runner: Runner, repo: str | None = None) -> bool
     return bool(runner(["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"]).strip())
 
 
-def _has_pr(branch: str, runner: Runner) -> bool:
-    out = runner(["gh", "pr", "list", "--state", "all", "--head", branch, "--json", "number"])
-    return bool(json.loads(out))
+def _has_open_pr(branch: str, runner: Runner) -> bool:
+    """Whether this repo's own <branch> has an open PR: `--head` also finds a fork's."""
+    out = runner(
+        ["gh", "pr", "list", "--state", "open", "--head", branch, "--json", "isCrossRepository"]
+    )
+    return any(not pr["isCrossRepository"] for pr in json.loads(out))
 
 
 def is_dead(
     c: Claim, runner: Runner, now: datetime, host: str, linked: Sequence[tuple[str, str]] = ()
 ) -> bool:
-    """Dead = old enough, no PR and no branch visible from here, and no linked fix in another repo
-    still in progress (_linked_fix_open).
+    """Dead = old enough, no open PR and no branch visible from here, and no linked fix in another
+    repo still in progress (_linked_fix_open).
 
     Another machine's unpushed branch is invisible here, so a claim from another host waits the
     longer threshold. A link whose repo cannot be read raises, and the sweep keeps the claim.
@@ -342,7 +416,7 @@ def is_dead(
     threshold = STALE_SAME_HOST_S if c.host == host else STALE_OTHER_HOST_S
     if age < threshold:
         return False
-    if _has_pr(c.branch, runner) or _branch_exists(c.branch, runner):
+    if _has_open_pr(c.branch, runner) or _branch_exists(c.branch, runner):
         return False
     return not any(_linked_fix_open(b, runner, r, c.created_at) for r, b in linked)
 
@@ -380,7 +454,7 @@ def sweep(runner: Runner = run, now: datetime | None = None, host: str | None = 
         comments = fetch_comments(n, runner)
         c = active_claim(comments)
         if c is None:
-            release(n, "label had no claim comment", runner, branch="none")
+            free(n, None, "", runner)
             released.append(f"#{n}: label without a claim comment")
             continue
         linked = links(comments, c)
@@ -397,9 +471,9 @@ def sweep(runner: Runner = run, now: datetime | None = None, host: str | None = 
                 "linked fix finished or gone - its PR merged or closed, or its branch is gone; "
                 "the link comment names it"
                 if linked
-                else "stale - no PR and no branch"
+                else "stale - no open PR and no branch"
             )
-            release(n, reason, runner, branch=c.branch)
+            free(n, c, reason, runner)
             released.append(f"#{n}: {c.branch}")
     return released
 
@@ -415,12 +489,16 @@ def _report(outcome: tuple[bool, str], lost: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    pick_another = "#{n} is claimed by another session on `{branch}` - pick the next issue"
-    leave_out = "#{n} is claimed by another session on `{branch}` - leave it out of the cluster"
+    pick_another = "#{n} is already claimed on `{branch}` - pick the next issue"
+    leave_out = "#{n} is already claimed on `{branch}` - leave it out of the cluster"
     try:
         match argv:
             case ["backlog", folder]:
                 write_backlog(Path(folder))
+                return 0
+            case ["comments", n]:
+                for comment in trusted_comments(int(n)):
+                    print(json.dumps(comment))
                 return 0
             case ["claim", n, "--branch", existing]:
                 return _report(claim_branch(int(n), existing), pick_another.replace("{n}", n))
@@ -431,9 +509,9 @@ def main(argv: list[str]) -> int:
                 return _report(link(int(n), held, repo, existing), lost)
             case ["join", n, seed]:
                 return _report(join(int(n), int(seed)), leave_out.replace("{n}", n))
-            case ["release", n, *reason] if reason:
-                release(int(n), " ".join(reason))
-                return 0
+            case ["release", n, held, *reason] if reason:
+                lost = f"#{n} is not claimed on `{held}` (holder: `{{branch}}`) - nothing released"
+                return _report(release(int(n), held, " ".join(reason)), lost)
             case ["holder", n]:
                 c = holder(int(n))
                 if c is None:
