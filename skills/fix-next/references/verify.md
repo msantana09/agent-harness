@@ -45,6 +45,8 @@ The old code's own assumption and a code reading of the same premise do not repl
 
 ## Verdicts
 
+Renew the claim first (The Claim Rule): a verdict writes to the issue, and only its holder may.
+
 - **Fixed**, with a concrete commit → `gh issue close <n> --comment "Fixed in <sha>: <one line>"`.
 - **Unverifiable** (cited code gone with no fix commit, claim not reproducible) →
   `gh issue close <n> --comment "Closing: <reason>"`.
@@ -59,11 +61,11 @@ The old code's own assumption and a code reading of the same premise do not repl
   or an old contract in place and skips them at read time is a shim, and the migration it avoids
   is the decision. "Customer-visible" means a customer would see a different result in the
   product (UI behaviour, output values, exported data); internal refactors, logging, tests, dev
-  tooling and admin-only scripts are not, and are fixed directly. →
-  `issue_claim.py release <n> <id> "needs a decision"`, then
-  `gh issue edit <n> --add-label needs-decision` and comment the one decision it needs. A later
-  run's decision mode picks it up. Decision mode and a cluster run keep the claim instead, and ask
-  (steps 1b and 1c).
+  tooling and admin-only scripts are not, and are fixed directly. → comment the one decision it
+  needs, `gh issue edit <n> --add-label needs-decision`, and only then
+  `issue_claim.py release <n> <id> "needs a decision"`: released first, it could be picked as an
+  ordinary fix. A later run's decision mode picks it up. Decision mode and a cluster run keep the
+  claim instead, and ask (steps 1b and 1c).
 - **Carries `needs-decision` with no recorded decision**, whichever path picked it (`--issue`, a
   cluster's lone remaining seed) → step 1b from its research item before any fix. A cluster with
   other members left asks in its decision round instead.
