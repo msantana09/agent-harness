@@ -25,7 +25,7 @@ two branches that ask anything.
 
 Flags:
 
-- `--issue <num>` - work this issue instead of picking (claim it first; no `in-progress` filter).
+- `--issue <num>` - work this issue instead of picking, in the pick list or not (claim it first).
 - `--newest` - pick the newest issue in the top priority level instead of the oldest.
 - `--priority <level>` - restrict the pool to that level (`high`, `medium`, `low`). Lows are
   starved by design; this is how they get flushed deliberately. Applies to every mode.
@@ -78,24 +78,22 @@ Here and in the references, a bare `issue_claim.py <subcommand>` is this script:
 - **Exit 0** - you hold it. The printed branch is the branch for the whole run (`$B` below), and
   the `claim id:` line on stderr is your claim (`<id>` below), the only thing that tells it from
   another session's. Carry both values: shell variables do not survive between Bash calls. Pick
-  the slug from the title now, since the claim comment records it.
+  the slug from the title now, since the claim records it.
 - **Exit 2** - another session holds it or won the race, even when the branch it names is the one
   you asked for: two sessions can pick the same slug. Or the issue was parked since it was listed.
   Take the next issue from the file. Never claim an issue again after exit 0: that is the proof
   that you hold it.
 - **Exit 3** - `gh` failed, or the issue is an outsider's. Stop and report; never proceed unclaimed.
 
-The script posts the claim comment, reads the comments back, and keeps the claim only if its
-comment is the earliest; the loser deletes its own comment. Only the winner adds the
-`in-progress` label, which is what the pick filters on. Release with
-`issue_claim.py release <n> <id> "<reason>"`: it posts a release comment and removes the label.
-Exit 2 there means your claim no longer stands: leave the issue alone.
+The claim is a ref in the repo that GitHub lets only one session create, so an exit 0 is never
+shared. The `in-progress` label and the claim comment are there for people; the script never reads
+them to decide who holds an issue. Release with `issue_claim.py release <n> <id> "<reason>"`. Exit 2
+there means your claim no longer stands: leave the issue alone.
 
-**Check the claim** once `$B`'s worktree exists, after every wait for the user, and before the
-push: `issue_claim.py holder <n>` prints the standing claim's id first. Another session's sweep can
-release a claim that is two hours old with no branch; from this machine, an existing branch keeps
-it. When the id is not yours, another session may have the issue: write nothing to it, push
-nothing, and say so.
+**Renew the claim** once `$B`'s worktree exists, after every wait for the user, and before the push:
+`issue_claim.py renew <n> <id>`. Exit 0: it is still yours, and the sweep's clock starts over. Exit
+2: a sweep released it, and another session may have the issue: write nothing to it, push nothing,
+and say so.
 
 The script does not assign. After a win, run `gh issue edit <n> --add-assignee @me`, plus
 `--remove-label needs-decision` when a decision already resolved it. An issue folded into other
@@ -123,16 +121,16 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/issue_claim.py backlog <scratchpad>
 ```
 
 The sweep releases a claim when its branch has no open PR, the branch is on neither this
-machine nor `origin`, and the claim is old: two hours for a claim made on this machine, a day for
-one made on another, whose unpushed branch is invisible here. A fix linked in another repo keeps
-it while that branch has an open PR there, or is on that remote with no PR yet. Never release a
-claim by hand.
+machine nor `origin`, and nobody renewed it lately: for two hours when it was made on this machine,
+for a day when it was made on another, whose unpushed branch is invisible here. A fix linked in
+another repo keeps it while that branch has an open PR there, or is on that remote with no PR yet.
+Never release another session's claim by hand.
 
 `backlog` writes two files in the session scratchpad: `issues.json`, the issues ready to fix, and
 `blocked.json`, the ones labelled `needs-decision`. Both are in pick order: **priority level, then
 age**, `priority:high` first, then `priority:medium` (an issue with no priority label counts as
-medium), then `priority:low`; oldest first within a level. Neither holds an issue labelled
-`in-progress` (another session has the claim), `parked` or `trigger-gated` (a decision already
+medium), then `priority:low`; oldest first within a level. Neither holds an issue another session
+has claimed, or one labelled `parked` or `trigger-gated` (a decision already
 said "not now" or "not here"; the issue's latest Decision comment says which). It names the
 outsiders' issues it left out; the summary repeats them, so the user can label the ones they want.
 
@@ -203,7 +201,7 @@ decision-free workaround it could ship instead is a shim.
 
 1. Feature branch `$B` (the claim's branch, never a new name) in a worktree cut from the
    integration branch, through the repo's worktree script where it has one, unless step 1c or
-   step 2 already created it. Then check the claim (The Claim Rule).
+   step 2 already created it. Then renew the claim (The Claim Rule).
 2. Test-first: the reproducing test lands before the fix.
 3. Quality gates for the touched domain, as the repo's `CLAUDE.md`/`AGENTS.md` names them.
 4. `Skill("commit")`.
@@ -221,7 +219,7 @@ findings not fixed) go in the PR body below the divider.
    `rules/core-rules.md` § Pull Request Bodies, `Closes #<n>` above the divider. When the repo's
    `/wrapup` notes name checks that come before a push, run them first, from the worktree of the
    branch being pushed (`$B`'s, or the linked fix branch's); a red one stops the push, and so does
-   a claim that is no longer yours (The Claim Rule).
+   a claim that does not renew (The Claim Rule).
 2. `gh issue comment <n> --body "PR: <url>"`.
 3. Run `Skill("wrapup")` with the PR number: the session's working directory is the main tree,
    and the number is how `/wrapup` finds `$B`'s worktree. It takes the PR through the Codex

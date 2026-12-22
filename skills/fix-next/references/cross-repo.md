@@ -18,8 +18,8 @@ there, and again after a compaction.
    The claim stays on `$B`, which is never created here. If step 3 item 1 already made it, remove
    its worktree, then the branch with `git branch -d $B`: while `$B` exists on this machine, the
    sweep keeps the claim here whatever happens to the linked fix. The sweep keeps the claim while
-   `<branch>` has an open PR in `<owner/name>`, or is on that remote with no PR yet. A link counts
-   only for the claim it names, so exit 2 means the claim is gone: stop and report who holds it.
+   `<branch>` has an open PR in `<owner/name>`, or is on that remote with no PR yet. Exit 2
+   means the claim is gone: stop and report who holds it.
 3. **Steps 3 and 4 on that branch**: reproducing test first, that repo's quality gates and commit
    rules, then the review with `--path <that worktree>`. A cluster fixes its members there, one
    commit per issue (cluster-mode item 6).

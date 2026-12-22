@@ -28,7 +28,7 @@ before the decision round (item 5).
    in: it goes to the decision round, not to the `needs-decision` label. If only the seed is left,
    finish as a single-issue run.
 4. **Create `$B`'s worktree now** (step 3 item 1). The sweep keeps every claim on `$B` alive only
-   while the branch exists, and the decision round can outlast its two hours. Then check the seed's
+   while the branch exists, and the decision round can outlast its two hours. Then renew the seed's
    claim and every member's (The Claim Rule). A member that is gone drops out. A seed that is gone
    means `$B` is another session's branch name: release every member, remove the worktree and `$B`,
    and pick again.
@@ -36,8 +36,8 @@ before the decision round (item 5).
    the binding surface (step 1b item 2). Write the roster (one line per member: number, what its fix
    changes) and two or three lines of background per decision, then call `AskUserQuestion` in the
    same turn: one question per decision, up to 4 per call, another call for the rest. `--confirm`
-   adds "work this cluster?". Once the answers are in, check that every member's own claim still
-   stands (The Claim Rule) and drop any that does not. Record each decision on its issue (step 1b
+   adds "work this cluster?". Once the answers are in, renew every member's own claim (The
+   Claim Rule) and drop any that does not renew. Record each decision on its issue (step 1b
    item 4); a "don't" or "not now" answer closes or parks that member (step 1b item 5). A "no" to
    the cluster releases every claim and removes the worktree.
 6. **Fix and review.** A fix that lands in another repo follows `cross-repo.md` from here on. On
