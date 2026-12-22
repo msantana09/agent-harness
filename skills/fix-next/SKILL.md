@@ -90,10 +90,10 @@ shared. The `in-progress` label and the claim comment are there for people; the 
 them to decide who holds an issue. Release with `issue_claim.py release <n> <id> "<reason>"`. Exit 2
 there means your claim no longer stands: leave the issue alone.
 
-**Renew the claim** once `$B`'s worktree exists, after every wait for the user, and before the push:
-`issue_claim.py renew <n> <id>`. Exit 0: it is still yours, and the sweep's clock starts over. Exit
-2: a sweep released it, and another session may have the issue: write nothing to it, push nothing,
-and say so.
+**Renew the claim** before acting on step 2's verdict, once `$B`'s worktree exists, after every
+wait for the user, and before the push: `issue_claim.py renew <n> <id>`. Exit 0: it is still yours,
+and the sweep's clock starts over. Exit 2: a sweep released it (this machine may have slept), and
+another session may have the issue: write nothing to it, push nothing, and say so.
 
 The script does not assign. After a win, run `gh issue edit <n> --add-assignee @me`, plus
 `--remove-label needs-decision` when a decision already resolved it. An issue folded into other
@@ -182,7 +182,7 @@ Issues rot. Read `references/verify.md` in full, and check this one issue at the
 in the main loop, no agents, against `origin/<integration branch>`: another session's PR or commit
 that already fixes it, then whether the defect is still there. It ends in one verdict: **fixed**,
 **unverifiable** or **unreachable** (close it, take the next issue from the file, claim it, repeat
-this step); **needs a decision** (release, label, next issue; a cluster keeps it); or **live**,
+this step); **needs a decision** (label, release, next issue; a cluster keeps it); or **live**,
 which proceeds on `$B`.
 
 A closed issue leaves every pick list, so the closing verdicts need no release. If the run
@@ -196,7 +196,7 @@ worktree it created. Once the PR is open the claim stays: merging closes the iss
 Obey the repo's own branch and PR rules from its `CLAUDE.md`. Work in the main loop, or in one
 agent defined for the domain if the fix spans enough files to warrant it. Never a fan-out. A fix
 whose shape turns out mid-step to need a never-decide-alone call takes step 2's needs-decision
-verdict (release, label, comment the decision); in cluster mode, the decision round. The
+verdict (comment the decision, label, release); in cluster mode, the decision round. The
 decision-free workaround it could ship instead is a shim.
 
 1. Feature branch `$B` (the claim's branch, never a new name) in a worktree cut from the

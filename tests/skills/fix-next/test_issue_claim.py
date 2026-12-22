@@ -105,7 +105,7 @@ class FakeGitHub:
             case ["gh", "api", path, "--jq", ".message"]:
                 return self.commits[path.rsplit("/", 1)[1]]
             case ["gh", "api", "--paginate", _, "--jq", issue_claim.COMMENT_FIELDS]:
-                return "\n".join(json.dumps(c) for c in self.comments)
+                return "\n".join(json.dumps(c, ensure_ascii=False) for c in self.comments)
             case ["gh", "api", "--paginate", _, "--jq", issue_claim.LABEL_EVENT_FIELDS]:
                 return label_events(self.labelled_by)
             case ["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"]:
@@ -237,7 +237,7 @@ def backlog_repo(
                 refs = [{"ref": f"refs/fix-next/issue-{n}", "oid": "a" * 40} for n in claimed]
                 return "\n".join(json.dumps(ref) for ref in refs)
             case ["gh", "api", "--paginate", _, "--jq", _]:
-                return "\n".join(json.dumps(i) for i in issues)
+                return "\n".join(json.dumps(i, ensure_ascii=False) for i in issues)
             case ["gh", "api", "repos/{owner}/{repo}", "--jq", ".visibility"]:
                 return f"{visibility}\n"
             case ["gh", "api", path, "--jq", ".permission"]:
@@ -324,6 +324,16 @@ def test_only_comments_by_people_who_can_write_are_shown_to_the_agent(
     assert issue_claim.main(["comments", "7"]) == 0
     printed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [(c["author"], c["body"]) for c in printed] == [("grace", "Decision: keep the column")]
+
+
+def test_an_outsiders_odd_line_break_stops_neither_the_backlog_nor_the_comments() -> None:
+    # gh prints U+0085 as it is inside a JSON string, and str.splitlines() breaks the line there.
+    odd = {**issue(2, author=OUTSIDER), "body": "one\x85two"}
+    assert numbers(issue_claim.backlog(backlog_repo("public", odd, issue(1)))[0]) == [1]
+    gh = FakeGitHub()
+    gh.comment("one\x85two", author=OUTSIDER)
+    gh.comment("Decision: keep the column")
+    assert [c["id"] for c in issue_claim.trusted_comments(7, gh)] == [2]
 
 
 def test_a_private_repos_backlog_keeps_every_issue_whoever_opened_it() -> None:
@@ -477,6 +487,34 @@ def test_a_sweep_never_frees_the_claim_that_replaced_the_one_it_judged() -> None
     for gh, _, replaced, point in interruptions(lambda: claimed(JOURNAL), sweep, replace_claim):
         assert replaced, point
         assert issue_claim.holder(7, gh).branch == "fix/issue-7-next", point
+
+
+def test_an_issue_its_holder_parks_and_releases_is_never_claimed_wherever_that_lands() -> None:
+    def claim(runner: Runner) -> bool:
+        try:
+            return issue_claim.claim(7, "next", runner)[0]
+        except issue_claim.SetAside:
+            return False
+
+    def park(gh: FakeGitHub) -> None:
+        gh.labels[7].add("parked")
+        issue_claim.release(7, "c1", "not now", gh)
+
+    for step in range(12):
+        gh, sent = claimed(JOURNAL), list[list[str]]()
+
+        def runner(
+            args: list[str],
+            gh: FakeGitHub = gh,
+            sent: list[list[str]] = sent,
+            step: int = step,
+        ) -> str:
+            if len(sent) == step:
+                park(gh)
+            sent.append(args)
+            return gh(args)
+
+        assert not claim(runner), f"parked before {sent[step]}"
 
 
 def test_a_claim_whose_answer_was_lost_is_still_a_win() -> None:

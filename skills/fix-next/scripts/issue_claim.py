@@ -120,6 +120,12 @@ def run(args: list[str]) -> str:
     return result.stdout
 
 
+def records(out: str) -> list[Json]:
+    """The JSON objects `gh --jq` printed, one a line. Not splitlines(), which also breaks at
+    characters that gh leaves as they are inside a string, such as U+0085."""
+    return [json.loads(line) for line in out.split("\n") if line.strip()]
+
+
 def this_host() -> str:
     """This machine's name in a claim: stable here, and not the hostname on a public issue."""
     name = f"{socket.gethostname().split('.')[0]}:{Path.home()}"
@@ -203,8 +209,7 @@ def labellers(issue: Json, runner: Runner) -> set[str | None]:
         return set()
     path = f"repos/{{owner}}/{{repo}}/issues/{issue['number']}/events?per_page=100"
     out = runner(["gh", "api", "--paginate", path, "--jq", LABEL_EVENT_FIELDS])
-    events = [json.loads(line) for line in out.splitlines() if line.strip()]
-    latest = {event["label"]: event["actor"] for event in events}
+    latest = {event["label"]: event["actor"] for event in records(out)}
     return {latest[label] for label in issue["labels"] if label in latest}
 
 
@@ -212,7 +217,7 @@ def backlog(runner: Runner = run) -> tuple[list[Json], list[Json], list[Json]]:
     """Open issues in pick order: (pickable, waiting on a decision, left out as an outsider's)."""
     listing = "repos/{owner}/{repo}/issues?state=open&per_page=100"
     out = runner(["gh", "api", "--paginate", listing, "--jq", ISSUE_FIELDS])
-    issues = sorted((json.loads(line) for line in out.splitlines() if line.strip()), key=rank)
+    issues = sorted(records(out), key=rank)
     outsiders = outsiders_among(issues, runner) if is_public(runner) else []
     claimed = claim_refs(runner)
     current = [
@@ -245,7 +250,7 @@ def trusted_comments(n: int, runner: Runner = run) -> list[Json]:
     """The issue's comments whose authors can write to the repo."""
     path = f"repos/{{owner}}/{{repo}}/issues/{n}/comments"
     out = runner(["gh", "api", "--paginate", path, "--jq", COMMENT_FIELDS])
-    comments = [json.loads(line) for line in out.splitlines() if line.strip()]
+    comments = records(out)
     trusted = writers((comment["author"] for comment in comments), runner)
     return [comment for comment in comments if comment["author"] in trusted]
 
@@ -260,8 +265,7 @@ def claim_refs(runner: Runner, only: int | None = None) -> dict[int, str]:
     # Matches by prefix, so the ref of #7 also finds #70's, and answers [] where there is none.
     path = f"repos/{{owner}}/{{repo}}/git/matching-{REF_PREFIX}{only or ''}"
     out = runner(["gh", "api", "--paginate", path, "--jq", REF_FIELDS])
-    refs = [json.loads(line) for line in out.splitlines() if line.strip()]
-    found = {int(ref["ref"].removeprefix(REF_PREFIX)): ref["oid"] for ref in refs}
+    found = {int(ref["ref"].removeprefix(REF_PREFIX)): ref["oid"] for ref in records(out)}
     return found if only is None else {n: oid for n, oid in found.items() if n == only}
 
 
@@ -422,6 +426,10 @@ def _claim(
     n: int, branch: str, runner: Runner, host: str | None, now: datetime | None = None
 ) -> tuple[bool, str]:
     _check_branch(branch)
+    if current := holder(n, runner):
+        return False, current.branch
+    # Read after the claim: a holder parks an issue before it releases it, so with no claim left the
+    # label it put on is there to see.
     issue = fetch_issue(n, runner)
     if issue["isPullRequest"]:  # GitHub numbers both alike, and `gh issue` takes either
         raise GhError(f"#{n} is a pull request, not an issue")
@@ -433,8 +441,6 @@ def _claim(
         )
     if aside := SET_ASIDE_LABELS.intersection(issue["labels"]):
         raise SetAside(f"#{n} is labelled {', '.join(sorted(aside))} - pick the next issue")
-    if current := holder(n, runner):
-        return False, current.branch
     host, now = host or this_host(), now or datetime.now(UTC)
     mine = Claim(secrets.token_hex(6), branch, host, now, now)
     if not swap(n, None, mine, runner):
