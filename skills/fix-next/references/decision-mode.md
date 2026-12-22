@@ -35,8 +35,8 @@ The claim holds through the ask.
    turn, loading it with `ToolSearch` when it is deferred. Options name what they do in plain
    speech, never artifact identifiers. Include a "leave it as is / close it" option whenever that
    is a real answer. Up to 4 questions per call when one issue genuinely needs several; a second
-   round is allowed if the first answer opens a new fork. Then check the claim still stands (The
-   Claim Rule) before item 4.
+   round is allowed if the first answer opens a new fork. Then renew the claim (The Claim Rule)
+   before item 4.
 4. **Record the decision on the issue** before any edit. The claim stays on:
 
    ```bash
